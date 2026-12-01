@@ -1,0 +1,90 @@
+/* FluxSAI Light Theme Overrides */
+
+body.theme-light {
+    color: #1a1a1a;
+}
+
+body.theme-light .glass {
+    background-color: rgba(245, 247, 250, 240);
+    border-color: rgba(0, 0, 0, 38);
+}
+
+body.theme-light .glass-card {
+    background-color: rgba(255, 255, 255, 245);
+    border-color: rgba(0, 0, 0, 38);
+    box-shadow: 0 4dp 18dp rgba(0, 0, 0, 32);
+}
+
+body.theme-light .glass-event {
+    background-color: rgba(242, 245, 249, 240);
+    border-color: rgba(0, 102, 204, 55);
+    box-shadow: 0 2dp 12dp rgba(0, 0, 0, 26);
+}
+
+body.theme-light .glass-action {
+    background-color: rgba(235, 239, 245, 240);
+    border-color: rgba(139, 92, 246, 55);
+}
+
+body.theme-light input.text,
+body.theme-light input.password,
+body.theme-light textarea,
+body.theme-light select,
+body.theme-light .searchable-trigger,
+body.theme-light .db-status-btn,
+body.theme-light .search-mode-grid,
+body.theme-light .segmented-toggle,
+body.theme-light .toggle-group,
+body.theme-light .param-pill,
+body.theme-light .advanced-panel {
+    background-color: #eef1f5;
+    border-color: rgba(0, 0, 0, 40);
+    color: #1a1a1a;
+}
+
+body.theme-light select selectvalue,
+body.theme-light .pill-input {
+    color: #1a1a1a;
+}
+
+body.theme-light select selectbox,
+body.theme-light .modal-box,
+body.theme-light .floating-popup {
+    background-color: #ffffff;
+    border-color: rgba(0, 102, 204, 80);
+    color: #1a1a1a;
+}
+
+body.theme-light select selectbox option,
+body.theme-light .popup-item-title,
+body.theme-light .welcome-title,
+body.theme-light .sql-code-box {
+    color: #1a1a1a;
+}
+
+body.theme-light .recent-item {
+    background-color: rgba(255, 255, 255, 240);
+    border-color: rgba(0, 0, 0, 36);
+}
+
+body.theme-light .recent-item:hover {
+    background-color: #e8eef6;
+}
+
+body.theme-light .btn-ghost,
+body.theme-light .welcome-subtitle,
+body.theme-light .field-label,
+body.theme-light .section-title,
+body.theme-light .pill-label {
+    color: #4a5568;
+}
+
+body.theme-light .btn-primary,
+body.theme-light .btn-new-script {
+    color: #1a1a1a;
+}
+
+body.theme-light .sql-kw { color: #0066cc; }
+body.theme-light .sql-col { color: #7c3aed; }
+body.theme-light .sql-str { color: #16a34a; }
+body.theme-light .sql-num { color: #d97706; }

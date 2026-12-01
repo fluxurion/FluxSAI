@@ -1,0 +1,32 @@
+<rml>
+<head>
+    <title>FluxSAI — SmartAI Editor</title>
+    <link type="text/rcss" href="styles/base.rcss" />
+    <link type="text/rcss" href="styles/components.rcss" />
+    <link type="text/rcss" href="styles/light.rcss" />
+</head>
+<body id="app-body">
+<div class="app-root">
+    <!-- Left Sidebar -->
+    <div id="sidebar" class="sidebar glass"></div>
+
+    <!-- Right Main Workspace -->
+    <div class="main-area">
+        <!-- Top Bar -->
+        <div id="topbar" class="topbar glass"></div>
+
+        <!-- Scrollable Workspace Body (Welcome / Editor / SQL) -->
+        <div id="content-body" class="content-body"></div>
+    </div>
+
+    <!-- Modal Overlay Container -->
+    <div id="modal-root"></div>
+
+    <!-- Floating Popup Container (SearchableSelect / Flags / ContextMenu) -->
+    <div id="popup-root"></div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-root"></div>
+</div>
+</body>
+</rml>
