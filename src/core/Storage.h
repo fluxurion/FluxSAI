@@ -30,10 +30,14 @@ public:
 
     void RemoveCachedScript(int64_t entryorguid, uint8_t source_type);
 
+    std::vector<ScriptTemplate> LoadCustomTemplates() const;
+    void SaveCustomTemplates(const std::vector<ScriptTemplate>& templates) const;
+
 private:
     std::string dir_;
     std::string ConfigPath() const;
     std::string CachePath() const;
+    std::string TemplatesPath() const;
 };
 
 } // namespace flux

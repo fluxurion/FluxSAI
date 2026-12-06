@@ -164,7 +164,7 @@ bool MySqlClient::QuerySmartScriptsInternal(
             ++c;
         }
         r.event_type = static_cast<uint8_t>(SafeU32(row[c++]));
-        r.event_phase_mask = static_cast<uint8_t>(SafeU32(row[c++]));
+        r.event_phase_mask = static_cast<uint16_t>(SafeU32(row[c++]));
         r.event_chance = static_cast<uint8_t>(SafeU32(row[c++]));
         r.event_flags = SafeU32(row[c++]);
         r.event_param1 = SafeU32(row[c++]);
@@ -177,12 +177,12 @@ bool MySqlClient::QuerySmartScriptsInternal(
             ++c;
         }
         r.action_type = static_cast<uint16_t>(SafeU32(row[c++]));
-        r.action_param1 = SafeU32(row[c++]);
-        r.action_param2 = SafeU32(row[c++]);
-        r.action_param3 = SafeU32(row[c++]);
-        r.action_param4 = SafeU32(row[c++]);
-        r.action_param5 = SafeU32(row[c++]);
-        r.action_param6 = SafeU32(row[c++]);
+        r.action_param1 = static_cast<int32_t>(SafeI64(row[c++]));
+        r.action_param2 = static_cast<int32_t>(SafeI64(row[c++]));
+        r.action_param3 = static_cast<int32_t>(SafeI64(row[c++]));
+        r.action_param4 = static_cast<int32_t>(SafeI64(row[c++]));
+        r.action_param5 = static_cast<int32_t>(SafeI64(row[c++]));
+        r.action_param6 = static_cast<int32_t>(SafeI64(row[c++]));
         r.target_type = static_cast<uint8_t>(SafeU32(row[c++]));
         r.target_param1 = SafeU32(row[c++]);
         r.target_param2 = SafeU32(row[c++]);
@@ -213,7 +213,7 @@ bool MySqlClient::QueryConditionsInternal(
     if (profile == CoreProfile::HeronCore) {
         sql = "SELECT SourceTypeOrReferenceId, SourceGroup, SourceEntry, SourceId, ElseGroup, "
               "ConditionTypeOrReference, ConditionTarget, ConditionValue1, ConditionValue2, ConditionValue3, "
-              "NegativeCondition, ErrorTextId, ScriptName "
+              "NegativeCondition, ErrorTextId, ScriptName, Comment "
               "FROM conditions " + where_order;
     } else {
         sql = "SELECT SourceTypeOrReferenceId, SourceGroup, SourceEntry, SourceId, ElseGroup, "
@@ -254,6 +254,10 @@ bool MySqlClient::QueryConditionsInternal(
         }
         r.error_text_id = SafeU32(row[c++]);
         r.script_name = SafeStr(row[c], lens[c]);
+        ++c;
+        if (profile == CoreProfile::HeronCore) {
+            r.comment = SafeStr(row[c], lens[c]);
+        }
         out_rows.push_back(std::move(r));
     }
 
@@ -610,11 +614,12 @@ bool MySqlClient::InsertCondition(const ConditionRow& row, CoreProfile profile, 
     if (profile == CoreProfile::HeronCore) {
         sql << "INSERT INTO conditions (SourceTypeOrReferenceId, SourceGroup, SourceEntry, SourceId, ElseGroup, "
                "ConditionTypeOrReference, ConditionTarget, ConditionValue1, ConditionValue2, ConditionValue3, "
-               "NegativeCondition, ErrorTextId, ScriptName) VALUES ("
+               "NegativeCondition, ErrorTextId, ScriptName, Comment) VALUES ("
             << row.source_type_or_reference_id << ", " << row.source_group << ", " << row.source_entry << ", " << row.source_id << ", "
             << row.else_group << ", " << row.condition_type_or_reference << ", " << static_cast<int>(row.condition_target) << ", "
             << row.condition_value1 << ", " << row.condition_value2 << ", " << row.condition_value3 << ", "
-            << (row.negative_condition ? 1 : 0) << ", " << row.error_text_id << ", '" << Escape(conn_, row.script_name) << "')";
+            << (row.negative_condition ? 1 : 0) << ", " << row.error_text_id << ", '" << Escape(conn_, row.script_name)
+            << "', '" << Escape(conn_, row.comment) << "')";
     } else {
         sql << "INSERT INTO conditions (SourceTypeOrReferenceId, SourceGroup, SourceEntry, SourceId, ElseGroup, "
                "ConditionTypeOrReference, ConditionTarget, ConditionValue1, ConditionValue2, ConditionValue3, "

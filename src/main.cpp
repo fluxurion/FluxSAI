@@ -1,5 +1,6 @@
 #include "core/CoreProfile.h"
 #include "core/I18n.h"
+#include "core/ScriptTemplates.h"
 #include "core/SmartMetadata.h"
 #include "core/SmartTypes.h"
 #include "core/SqlGenerator.h"
@@ -91,9 +92,19 @@ int RunSelfTests() {
                   << parsed.conditions.size() << " conditions." << std::endl;
     }
 
-    // 5. I18n & Highlight check
+    // 5. I18n, Highlight & bfa_world Templates check
     if (Tr(Lang::Hu, "coreProfile").empty()) return 50;
     if (HighlightSqlToRml(hc_sql).find("sql-kw") == std::string::npos) return 51;
+    if (hc_sql.find("`Comment`") == std::string::npos) return 52;
+    const auto& builtins = GetBuiltinTemplates();
+    if (builtins.size() != 21) return 53;
+    if (builtins[0].usage_count < builtins[1].usage_count) return 54;
+    std::vector<SmartScriptRow> tpl_rows;
+    std::vector<ConditionRow> tpl_conds;
+    InstantiateTemplate(builtins[8], CoreProfile::HeronCore, 90001, tpl_rows, tpl_conds);
+    if (tpl_rows.empty() || tpl_rows[0].entryorguid != 90001) return 55;
+    AppendTemplateToScript(builtins[17], CoreProfile::HeronCore, 90001, 0, tpl_rows, tpl_conds);
+    if (tpl_rows.size() < 8) return 56;
 
     std::cout << "All self-tests PASSED!" << std::endl;
     return 0;

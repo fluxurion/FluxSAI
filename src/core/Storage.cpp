@@ -57,7 +57,7 @@ SmartScriptRow JsonToRow(const json& j) {
     r.link = j.value("link", uint16_t{0});
     r.difficulties = j.value("difficulties", std::string{});
     r.event_type = j.value("event_type", uint8_t{0});
-    r.event_phase_mask = j.value("event_phase_mask", uint8_t{0});
+    r.event_phase_mask = j.value("event_phase_mask", uint16_t{0});
     r.event_chance = j.value("event_chance", uint8_t{100});
     r.event_flags = j.value("event_flags", uint32_t{0});
     r.event_param1 = j.value("event_param1", uint32_t{0});
@@ -67,12 +67,12 @@ SmartScriptRow JsonToRow(const json& j) {
     r.event_param5 = j.value("event_param5", uint32_t{0});
     r.event_param_string = j.value("event_param_string", std::string{});
     r.action_type = j.value("action_type", uint16_t{0});
-    r.action_param1 = j.value("action_param1", uint32_t{0});
-    r.action_param2 = j.value("action_param2", uint32_t{0});
-    r.action_param3 = j.value("action_param3", uint32_t{0});
-    r.action_param4 = j.value("action_param4", uint32_t{0});
-    r.action_param5 = j.value("action_param5", uint32_t{0});
-    r.action_param6 = j.value("action_param6", uint32_t{0});
+    r.action_param1 = j.value("action_param1", int32_t{0});
+    r.action_param2 = j.value("action_param2", int32_t{0});
+    r.action_param3 = j.value("action_param3", int32_t{0});
+    r.action_param4 = j.value("action_param4", int32_t{0});
+    r.action_param5 = j.value("action_param5", int32_t{0});
+    r.action_param6 = j.value("action_param6", int32_t{0});
     r.target_type = j.value("target_type", uint8_t{0});
     r.target_param1 = j.value("target_param1", uint32_t{0});
     r.target_param2 = j.value("target_param2", uint32_t{0});
@@ -162,6 +162,10 @@ std::string Storage::ConfigPath() const {
 
 std::string Storage::CachePath() const {
     return (std::filesystem::path(dir_) / "cache.json").string();
+}
+
+std::string Storage::TemplatesPath() const {
+    return (std::filesystem::path(dir_) / "templates.json").string();
 }
 
 AppSettings Storage::LoadSettings() const {
@@ -329,6 +333,57 @@ void Storage::RemoveCachedScript(int64_t entryorguid, uint8_t source_type) {
     if (j.contains("conditions") && j["conditions"].is_object()) j["conditions"].erase(key);
 
     WriteJsonFile(dir_, CachePath(), j);
+}
+
+std::vector<ScriptTemplate> Storage::LoadCustomTemplates() const {
+    std::vector<ScriptTemplate> out;
+    json j = ReadJsonFile(TemplatesPath());
+    if (!j.is_object() || !j.contains("templates") || !j["templates"].is_array()) return out;
+
+    for (const auto& tj : j["templates"]) {
+        ScriptTemplate t;
+        t.id = tj.value("id", std::string{});
+        t.name_en = tj.value("name_en", std::string{});
+        t.name_hu = tj.value("name_hu", t.name_en);
+        t.description_en = tj.value("description_en", std::string{});
+        t.description_hu = tj.value("description_hu", t.description_en);
+        t.category = tj.value("category", std::string("Custom"));
+        t.source_type = tj.value("source_type", uint8_t{0});
+        t.usage_count = tj.value("usage_count", 0);
+        t.is_custom = true;
+        if (tj.contains("rows") && tj["rows"].is_array()) {
+            for (const auto& rj : tj["rows"]) t.rows.push_back(JsonToRow(rj));
+        }
+        if (tj.contains("conditions") && tj["conditions"].is_array()) {
+            for (const auto& cj : tj["conditions"]) t.conditions.push_back(JsonToCond(cj));
+        }
+        if (!t.id.empty() && !t.rows.empty()) out.push_back(std::move(t));
+    }
+    return out;
+}
+
+void Storage::SaveCustomTemplates(const std::vector<ScriptTemplate>& templates) const {
+    json arr = json::array();
+    for (const auto& t : templates) {
+        if (!t.is_custom) continue;
+        json rows_arr = json::array();
+        for (const auto& r : t.rows) rows_arr.push_back(RowToJson(r));
+        json cond_arr = json::array();
+        for (const auto& c : t.conditions) cond_arr.push_back(CondToJson(c));
+        arr.push_back(json{
+            {"id", t.id},
+            {"name_en", t.name_en},
+            {"name_hu", t.name_hu},
+            {"description_en", t.description_en},
+            {"description_hu", t.description_hu},
+            {"category", t.category},
+            {"source_type", t.source_type},
+            {"usage_count", t.usage_count},
+            {"rows", rows_arr},
+            {"conditions", cond_arr},
+        });
+    }
+    WriteJsonFile(dir_, TemplatesPath(), json{{"templates", arr}});
 }
 
 } // namespace flux

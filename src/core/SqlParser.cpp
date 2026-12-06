@@ -256,7 +256,7 @@ void AssignSmartField(SmartScriptRow& row, const std::string& col, const std::st
     else if (col == "link") row.link = static_cast<uint16_t>(ParseUInt32(val));
     else if (col == "difficulties") row.difficulties = ParseSqlStringValue(val);
     else if (col == "event_type") row.event_type = static_cast<uint8_t>(ParseUInt32(val));
-    else if (col == "event_phase_mask") row.event_phase_mask = static_cast<uint8_t>(ParseUInt32(val));
+    else if (col == "event_phase_mask") row.event_phase_mask = static_cast<uint16_t>(ParseUInt32(val));
     else if (col == "event_chance") row.event_chance = static_cast<uint8_t>(ParseUInt32(val, 100));
     else if (col == "event_flags") row.event_flags = ParseUInt32(val);
     else if (col == "event_param1") row.event_param1 = ParseUInt32(val);
@@ -266,12 +266,12 @@ void AssignSmartField(SmartScriptRow& row, const std::string& col, const std::st
     else if (col == "event_param5") row.event_param5 = ParseUInt32(val);
     else if (col == "event_param_string") row.event_param_string = ParseSqlStringValue(val);
     else if (col == "action_type") row.action_type = static_cast<uint16_t>(ParseUInt32(val));
-    else if (col == "action_param1") row.action_param1 = ParseUInt32(val);
-    else if (col == "action_param2") row.action_param2 = ParseUInt32(val);
-    else if (col == "action_param3") row.action_param3 = ParseUInt32(val);
-    else if (col == "action_param4") row.action_param4 = ParseUInt32(val);
-    else if (col == "action_param5") row.action_param5 = ParseUInt32(val);
-    else if (col == "action_param6") row.action_param6 = ParseUInt32(val);
+    else if (col == "action_param1") row.action_param1 = static_cast<int32_t>(ParseInt64(val));
+    else if (col == "action_param2") row.action_param2 = static_cast<int32_t>(ParseInt64(val));
+    else if (col == "action_param3") row.action_param3 = static_cast<int32_t>(ParseInt64(val));
+    else if (col == "action_param4") row.action_param4 = static_cast<int32_t>(ParseInt64(val));
+    else if (col == "action_param5") row.action_param5 = static_cast<int32_t>(ParseInt64(val));
+    else if (col == "action_param6") row.action_param6 = static_cast<int32_t>(ParseInt64(val));
     else if (col == "target_type") row.target_type = static_cast<uint8_t>(ParseUInt32(val));
     else if (col == "target_param1") row.target_param1 = ParseUInt32(val);
     else if (col == "target_param2") row.target_param2 = ParseUInt32(val);
@@ -365,7 +365,13 @@ ParseResult ParseSqlScript(const std::string& sql, CoreProfile fallback_profile)
                         AssignConditionField(row, cols[i], tuple[i]);
                     }
                 } else {
-                    static const std::vector<std::string> hc_cols = {
+                    static const std::vector<std::string> hc_cols_14 = {
+                        "sourcetypeorreferenceid", "sourcegroup", "sourceentry", "sourceid",
+                        "elsegroup", "conditiontypeorreference", "conditiontarget",
+                        "conditionvalue1", "conditionvalue2", "conditionvalue3",
+                        "negativecondition", "errortextid", "scriptname", "comment"
+                    };
+                    static const std::vector<std::string> hc_cols_13 = {
                         "sourcetypeorreferenceid", "sourcegroup", "sourceentry", "sourceid",
                         "elsegroup", "conditiontypeorreference", "conditiontarget",
                         "conditionvalue1", "conditionvalue2", "conditionvalue3",
@@ -377,8 +383,9 @@ ParseResult ParseSqlScript(const std::string& sql, CoreProfile fallback_profile)
                         "conditionvalue1", "conditionvalue2", "conditionvalue3",
                         "negativecondition", "errortype", "errortextid", "scriptname"
                     };
-                    const auto& pos_cols = (tuple.size() == 13 && fallback_profile == CoreProfile::HeronCore)
-                        ? hc_cols : tc_cols;
+                    const auto& pos_cols = (fallback_profile == CoreProfile::HeronCore)
+                        ? (tuple.size() >= 14 ? hc_cols_14 : hc_cols_13)
+                        : tc_cols;
                     for (size_t i = 0; i < tuple.size() && i < pos_cols.size(); ++i) {
                         AssignConditionField(row, pos_cols[i], tuple[i]);
                     }

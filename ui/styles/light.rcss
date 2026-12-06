@@ -1,29 +1,50 @@
 /* FluxSAI Light Theme Overrides */
 
 body.theme-light {
-    color: #1a1a1a;
+    color: #1a1f29;
 }
 
 body.theme-light .glass {
-    background-color: rgba(245, 247, 250, 240);
+    background-color: rgba(246, 248, 251, 245);
     border-color: rgba(0, 0, 0, 38);
 }
 
-body.theme-light .glass-card {
-    background-color: rgba(255, 255, 255, 245);
+body.theme-light .glass-card,
+body.theme-light .quick-card,
+body.theme-light .popular-tpl-card {
+    background-color: rgba(255, 255, 255, 248);
     border-color: rgba(0, 0, 0, 38);
-    box-shadow: 0 4dp 18dp rgba(0, 0, 0, 32);
+    box-shadow: 0 4dp 16dp rgba(0, 0, 0, 26);
 }
 
 body.theme-light .glass-event {
-    background-color: rgba(242, 245, 249, 240);
-    border-color: rgba(0, 102, 204, 55);
-    box-shadow: 0 2dp 12dp rgba(0, 0, 0, 26);
+    background-color: rgba(243, 246, 250, 245);
+    border-color: rgba(0, 102, 204, 58);
+    border-left-color: #0969da;
+    box-shadow: 0 2dp 12dp rgba(0, 0, 0, 22);
 }
 
 body.theme-light .glass-action {
-    background-color: rgba(235, 239, 245, 240);
-    border-color: rgba(139, 92, 246, 55);
+    background-color: rgba(236, 240, 247, 245);
+    border-color: rgba(130, 80, 223, 55);
+    border-left-color: #8250df;
+}
+
+body.theme-light .logo-flux,
+body.theme-light .hero-flux {
+    color: #0969da;
+    font-effect: none;
+}
+
+body.theme-light .logo-sai,
+body.theme-light .hero-sai {
+    color: #1f2328;
+    font-effect: none;
+}
+
+body.theme-light .quick-card-title,
+body.theme-light .template-card-title {
+    color: #1f2328;
 }
 
 body.theme-light input.text,
@@ -36,55 +57,67 @@ body.theme-light .search-mode-grid,
 body.theme-light .segmented-toggle,
 body.theme-light .toggle-group,
 body.theme-light .param-pill,
-body.theme-light .advanced-panel {
-    background-color: #eef1f5;
+body.theme-light .advanced-panel,
+body.theme-light .sidebar-result-item,
+body.theme-light .flag-chip {
+    background-color: #eef1f6;
     border-color: rgba(0, 0, 0, 40);
-    color: #1a1a1a;
+    color: #1f2328;
 }
 
 body.theme-light select selectvalue,
 body.theme-light .pill-input {
-    color: #1a1a1a;
+    color: #1f2328;
 }
 
 body.theme-light select selectbox,
 body.theme-light .modal-box,
 body.theme-light .floating-popup {
     background-color: #ffffff;
-    border-color: rgba(0, 102, 204, 80);
-    color: #1a1a1a;
+    border-color: rgba(9, 105, 218, 85);
+    color: #1f2328;
 }
 
 body.theme-light select selectbox option,
 body.theme-light .popup-item-title,
 body.theme-light .welcome-title,
+body.theme-light .sql-code-box,
+body.theme-light .modal-title {
+    color: #1f2328;
+}
+
 body.theme-light .sql-code-box {
-    color: #1a1a1a;
+    background-color: #f6f8fa;
 }
 
 body.theme-light .recent-item {
-    background-color: rgba(255, 255, 255, 240);
+    background-color: rgba(255, 255, 255, 245);
     border-color: rgba(0, 0, 0, 36);
 }
 
-body.theme-light .recent-item:hover {
-    background-color: #e8eef6;
+body.theme-light .recent-item:hover,
+body.theme-light .quick-card:hover,
+body.theme-light .popular-tpl-card:hover {
+    background-color: #eaf1fb;
 }
 
 body.theme-light .btn-ghost,
 body.theme-light .welcome-subtitle,
+body.theme-light .quick-card-desc,
+body.theme-light .template-card-desc,
 body.theme-light .field-label,
 body.theme-light .section-title,
-body.theme-light .pill-label {
-    color: #4a5568;
+body.theme-light .pill-label,
+body.theme-light .topbar-hint {
+    color: #57606a;
 }
 
 body.theme-light .btn-primary,
 body.theme-light .btn-new-script {
-    color: #1a1a1a;
+    color: #1f2328;
 }
 
-body.theme-light .sql-kw { color: #0066cc; }
-body.theme-light .sql-col { color: #7c3aed; }
-body.theme-light .sql-str { color: #16a34a; }
-body.theme-light .sql-num { color: #d97706; }
+body.theme-light .sql-kw { color: #cf222e; }
+body.theme-light .sql-col { color: #0550ae; }
+body.theme-light .sql-str { color: #0a3069; }
+body.theme-light .sql-num { color: #8250df; }

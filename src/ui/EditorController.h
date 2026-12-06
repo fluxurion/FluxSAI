@@ -36,12 +36,18 @@ public:
     bool IsLightTheme() const { return settings_.theme == Theme::Light; }
     bool IsWelcomeView() const { return current_entry_ == 0 && scripts_.empty(); }
 
+    void SetFullscreenHandler(std::function<void()> toggle_cb, std::function<bool()> query_cb) {
+        toggle_fullscreen_ = std::move(toggle_cb);
+        is_fullscreen_ = std::move(query_cb);
+    }
+    void RenderTopbarPublic() { RenderTopbar(); }
+
     void RunSmokeExercise();
 
 private:
     enum class SearchMode { Entry, Name, Action, Event };
-    enum class ActiveTab { Editor, Sql };
-    enum class ModalType { None, Db, Options, Import, ActionList, NewScript, ClearConfirm, AiWarning };
+    enum class ActiveTab { Editor, Templates, Sql };
+    enum class ModalType { None, Db, Options, Import, ActionList, NewScript, ClearConfirm, AiWarning, SaveTemplate };
     enum class PopupType { None, SearchSelect, Flags, RecentMenu };
     enum class SelectKind { Event, Action, Target, Condition, ConditionTarget };
 
@@ -58,6 +64,7 @@ private:
     void RenderTopbar();
     void RenderContent();
     void RenderWelcome();
+    void RenderTemplates();
     void RenderEditor();
     void RenderSqlPreview();
     void RenderModal();
@@ -104,6 +111,12 @@ private:
     void OpenRecentContextMenu(int x, int y, int64_t entry, uint8_t source_type);
     void OpenActionListModal(int action_list_id);
 
+    void ApplyTemplateAsNew(const std::string& template_id, int64_t entry);
+    void AppendTemplateToActive(const std::string& template_id);
+    void SaveCurrentAsCustomTemplate();
+    void DeleteCustomTemplate(const std::string& template_id);
+    const ScriptTemplate* FindTemplateById(const std::string& template_id) const;
+
     void RunAsyncDb(std::function<std::function<void()>()> work);
 
     std::string T(const std::string& key) const;
@@ -134,15 +147,22 @@ private:
     uint8_t sidebar_search_type_ = 0;
     int sidebar_search_ae_val_ = 0;
 
-    SearchMode welcome_search_mode_ = SearchMode::Entry;
-    std::string welcome_search_entry_;
-    std::string welcome_search_name_;
-    uint8_t welcome_search_type_ = 0;
-    int welcome_search_ae_val_ = 0;
-
     std::optional<NameSearchResult> search_result_;
     std::vector<int64_t> search_entry_pages_;
     size_t search_page_ = 0;
+
+    // Templates
+    std::vector<ScriptTemplate> custom_templates_;
+    std::string template_filter_;
+    std::string template_category_ = "All";
+    std::string pending_template_id_;
+    std::string save_tpl_name_;
+    std::string save_tpl_desc_;
+    std::string save_tpl_cat_ = "Custom";
+
+    // Fullscreen callback
+    std::function<void()> toggle_fullscreen_;
+    std::function<bool()> is_fullscreen_;
 
     // Recent scripts
     std::vector<CachedScript> recent_scripts_;

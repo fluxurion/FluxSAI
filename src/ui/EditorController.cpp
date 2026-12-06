@@ -1,5 +1,6 @@
 #include "EditorController.h"
 #include "../core/I18n.h"
+#include "../core/ScriptTemplates.h"
 #include "../core/SmartMetadata.h"
 #include "../core/SqlGenerator.h"
 #include "../platform/WinPlatform.h"
@@ -97,6 +98,7 @@ EditorController::EditorController(Rml::Context* context, std::string ui_root)
     settings_ = storage_.LoadSettings();
     modal_db_ = settings_.db;
     recent_scripts_ = storage_.LoadRecentScripts();
+    custom_templates_ = storage_.LoadCustomTemplates();
 }
 
 EditorController::~EditorController() {
@@ -332,38 +334,49 @@ void EditorController::RenderSidebar() {
     const auto& src_types = GetSourceTypes(settings_.core_profile);
     const auto& events = GetEvents(settings_.core_profile);
     const auto& actions = GetActions(settings_.core_profile);
+    bool is_hc = settings_.core_profile == CoreProfile::HeronCore;
 
     std::ostringstream html;
     html << "<div class=\"sidebar-header\">"
-         << "<span class=\"logo-text\">FluxSAI</span>"
+         << "<div class=\"brand-wrap\">"
+         << "<span class=\"logo-flux\">Flux</span><span class=\"logo-sai\">SAI</span>"
+         << "<span class=\"logo-ver\">" << (is_hc ? "HC" : "TC") << "</span>"
+         << "</div>"
          << "<div class=\"header-buttons\">"
+         << "<button class=\"icon-square-btn\" data-action=\"toggle-theme\" title=\"" << EscapeXml(T("theme")) << "\">"
+         << (settings_.theme == Theme::Dark ? "D" : "L") << "</button>"
+         << "<button class=\"icon-square-btn\" data-action=\"toggle-lang\" title=\"" << EscapeXml(T("language")) << "\">"
+         << (settings_.lang == Lang::En ? "EN" : "HU") << "</button>"
          << "<button class=\"icon-square-btn\" data-action=\"open-options\" title=\"" << EscapeXml(T("options")) << "\">*</button>"
-         << "<button class=\"icon-square-btn\" data-action=\"collapse-sidebar\" title=\"" << EscapeXml(T("close")) << "\">X</button>"
+         << "<button class=\"icon-square-btn\" data-action=\"collapse-sidebar\" title=\"" << EscapeXml(T("close")) << "\">&lt;</button>"
          << "</div></div>";
+
+    html << "<div class=\"sidebar-scroll\">";
 
     // Database section
     html << "<div class=\"sidebar-section\">"
          << "<div class=\"section-title\">" << EscapeXml(T("database")) << "</div>"
+         << "<div class=\"db-row\">"
          << "<button class=\"db-status-btn" << (connected_ ? " connected" : "") << "\" data-action=\"open-db\">"
          << "<span class=\"db-dot" << (connected_ ? " connected" : "") << "\"></span>"
-         << "<span>" << EscapeXml(connected_ ? T("connected") : T("disconnected")) << "</span>"
-         << "</button>";
+         << "<span>" << EscapeXml(connected_ ? (T("connected") + " (" + settings_.db.database + ")") : T("disconnected")) << "</span>"
+         << "</button></div>";
     if (!connected_) {
-        html << "<button class=\"btn-primary sidebar-btn\" data-action=\"quick-connect\">"
+        html << "<button class=\"btn-primary sidebar-btn\" style=\"margin-top:6dp;\" data-action=\"quick-connect\">"
              << EscapeXml(T("connect")) << "</button>";
     }
     html << "</div>";
 
-    // Search section
+    // Unified Search section
     html << "<div class=\"sidebar-section\">"
          << "<div class=\"section-title\">" << EscapeXml(T("searchScripts")) << "</div>"
          << "<div class=\"search-mode-grid\">"
          << "<div class=\"search-mode-row\">"
-         << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Entry ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"entry\">" << EscapeXml(T("entryGuid")) << "</button>"
+         << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Entry ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"entry\">" << EscapeXml(T("entry")) << "</button>"
          << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Name ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"name\">" << EscapeXml(T("searchByName")) << "</button>"
          << "</div><div class=\"search-mode-row\">"
-         << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Action ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"action\">" << EscapeXml(T("searchByAction")) << "</button>"
-         << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Event ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"event\">" << EscapeXml(T("searchByEvent")) << "</button>"
+         << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Action ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"action\">Action</button>"
+         << "<button class=\"mode-btn" << (sidebar_search_mode_ == SearchMode::Event ? " active" : "") << "\" data-action=\"sb-mode\" data-val=\"event\">Event</button>"
          << "</div></div>";
 
     if (sidebar_search_mode_ == SearchMode::Entry) {
@@ -390,18 +403,63 @@ void EditorController::RenderSidebar() {
     }
     html << "</select>";
 
-    html << "<button class=\"btn-primary sidebar-btn\" data-action=\"sb-search\">" << EscapeXml(T("search")) << "</button>"
+    html << "<button class=\"btn-primary sidebar-btn\" data-action=\"sb-search\">" << EscapeXml(T("search")) << "</button>";
+
+    // Inline Search Results List
+    if (search_result_.has_value() && !search_entry_pages_.empty()) {
+        html << "<div class=\"section-title\" style=\"margin-top:6dp;\">" << EscapeXml(T("searchResults"))
+             << " (" << search_entry_pages_.size() << ")</div>"
+             << "<div class=\"sidebar-results-list\">";
+        size_t lim = std::min<size_t>(search_entry_pages_.size(), 30);
+        for (size_t i = 0; i < lim; ++i) {
+            int64_t e = search_entry_pages_[i];
+            std::string ename;
+            for (const auto& te : search_result_->entries) {
+                if (te.entry == e) { ename = te.name; break; }
+            }
+            bool act = (i == search_page_ && current_entry_ == e);
+            html << "<div class=\"sidebar-result-item" << (act ? " active" : "") << "\" data-action=\"pick-search-page\" data-page=\"" << i << "\">"
+                 << "<span style=\"font-weight:bold;color:#58a6ff;\">" << e << "</span>"
+                 << "<span style=\"color:#8b949e;margin-left:6dp;overflow:hidden;\">" << EscapeXml(ename) << "</span>"
+                 << "</div>";
+        }
+        html << "</div>";
+    }
+    html << "</div>";
+
+    // Quick Create & Templates
+    auto all_tpls = GetAllTemplatesSorted(custom_templates_);
+    html << "<div class=\"sidebar-section\">"
+         << "<div class=\"section-title\">Workspace</div>"
          << "<button class=\"btn-new-script sidebar-btn\" data-action=\"new-script\">+ " << EscapeXml(T("newScript")) << "</button>"
-         << "</div>";
+         << "<div class=\"sidebar-action-row\">"
+         << "<button class=\"btn-cyan\" style=\"margin-right:6dp;\" data-action=\"tab-templates\">" << EscapeXml(T("templates")) << " (" << all_tpls.size() << ")</button>"
+         << "<button class=\"btn-green\" data-action=\"open-import\">" << EscapeXml(T("import")) << "</button>"
+         << "</div></div>";
 
-    html << "<div class=\"sidebar-spacer\"></div>";
+    // Compact Recent list when editing
+    if (!IsWelcomeView() && !recent_scripts_.empty()) {
+        html << "<div class=\"sidebar-section\">"
+             << "<div class=\"section-title\">" << EscapeXml(T("recentScripts")) << "</div>";
+        size_t lim = std::min<size_t>(recent_scripts_.size(), 5);
+        for (size_t i = 0; i < lim; ++i) {
+            const auto& cs = recent_scripts_[i];
+            bool act = (cs.entryorguid == current_entry_ && cs.source_type == current_source_type_);
+            html << "<div class=\"sidebar-result-item" << (act ? " active" : "") << "\" data-action=\"open-recent\" data-entry=\"" << cs.entryorguid
+                 << "\" data-type=\"" << static_cast<int>(cs.source_type) << "\">"
+                 << "<span style=\"font-weight:bold;color:#58a6ff;\">" << cs.entryorguid << "</span>"
+                 << "<span style=\"color:#8b949e;\">" << EscapeXml(GetSourceTypeLabel(settings_.core_profile, cs.source_type)) << "</span>"
+                 << "</div>";
+        }
+        html << "</div>";
+    }
 
-    // Footer + Core Profile Pill
-    bool is_hc = settings_.core_profile == CoreProfile::HeronCore;
+    html << "</div>"; // end sidebar-scroll
+
+    // Footer + Core Profile Pill (always visible, unclipped)
     html << "<div class=\"sidebar-footer\">"
-         << "<div class=\"footer-text\">" << EscapeXml(is_hc ? T("heronCoreEditor") : T("trinityCoreEditor")) << "</div>"
          << "<button class=\"core-pill-btn" << (is_hc ? "" : " tc") << "\" data-action=\"toggle-core\" title=\"Switch Core Compatibility\">"
-         << (is_hc ? "HeronCore Compat: ON" : "TrinityCore Mode")
+         << (is_hc ? "HeronCore (BFA) : ON" : "TrinityCore / BfaCore")
          << "</button></div>";
 
     el->SetInnerRML(html.str());
@@ -413,17 +471,19 @@ void EditorController::RenderTopbar() {
     if (!el) return;
 
     auto groups = GroupByEvent(scripts_);
+    bool has_scripts = !scripts_.empty();
     std::ostringstream html;
 
     html << "<div class=\"topbar-left\">";
     if (sidebar_collapsed_) {
-        html << "<button class=\"icon-square-btn\" data-action=\"expand-sidebar\">&gt;</button>";
+        html << "<button class=\"icon-square-btn\" style=\"margin-left:0;margin-right:6dp;\" data-action=\"expand-sidebar\" title=\"Show Sidebar\">&gt;</button>";
     }
-    if (current_entry_ != 0 || !scripts_.empty()) {
-        html << "<span class=\"badge badge-blue\">" << current_entry_ << "</span>"
+    if (current_entry_ != 0 || has_scripts) {
+        html << "<span class=\"badge badge-blue\">#" << current_entry_ << "</span>"
              << "<span class=\"badge badge-purple\">" << EscapeXml(GetSourceTypeLabel(settings_.core_profile, current_source_type_)) << "</span>"
              << "<span class=\"badge badge-green\">" << groups.size() << " " << EscapeXml(T("events")) << "</span>"
-             << "<span class=\"db-dot" << (current_is_online_ ? " connected" : "") << "\"></span>";
+             << "<span class=\"db-dot" << (current_is_online_ ? " connected" : "") << "\" title=\""
+             << (current_is_online_ ? "Synced with DB" : "Local / Offline") << "\"></span>";
 
         if (search_result_.has_value() && search_entry_pages_.size() > 1) {
             html << "<div class=\"pager-bar\">"
@@ -433,21 +493,30 @@ void EditorController::RenderTopbar() {
                  << "</div>";
         }
     } else {
-        html << "<span class=\"topbar-hint\">" << EscapeXml(T("searchOrCreate")) << "</span>";
+        html << "<span class=\"topbar-hint\">" << EscapeXml(T("readyHint")) << "</span>";
     }
     html << "</div>";
 
-    bool has_scripts = !scripts_.empty();
-    html << "<div class=\"topbar-right\">"
+    // Center 3-tab switcher
+    html << "<div class=\"topbar-center\">"
          << "<div class=\"segmented-toggle\">"
          << "<button class=\"seg-btn" << (active_tab_ == ActiveTab::Editor ? " active" : "") << "\" data-action=\"tab-editor\">" << EscapeXml(T("editor")) << "</button>"
+         << "<button class=\"seg-btn" << (active_tab_ == ActiveTab::Templates ? " active" : "") << "\" data-action=\"tab-templates\">" << EscapeXml(T("templates")) << "</button>"
          << "<button class=\"seg-btn" << (active_tab_ == ActiveTab::Sql ? " active" : "") << "\" data-action=\"tab-sql\">" << EscapeXml(T("sql")) << "</button>"
-         << "</div>"
-         << "<button class=\"btn-ghost" << ((!connected_ || !has_scripts) ? " disabled" : "") << "\" data-action=\"save-db\">" << EscapeXml(T("saveToDb")) << "</button>"
-         << "<button class=\"btn-green\" data-action=\"open-import\">" << EscapeXml(T("import")) << "</button>"
+         << "</div></div>";
+
+    bool can_undo = history_idx_ > 0;
+    bool can_redo = history_idx_ >= 0 && static_cast<size_t>(history_idx_ + 1) < history_.size();
+    bool fs = is_fullscreen_ ? is_fullscreen_() : false;
+
+    html << "<div class=\"topbar-right\">"
+         << "<button class=\"btn-ghost" << (!can_undo ? " disabled" : "") << "\" data-action=\"undo\" title=\"Ctrl+Z\">" << EscapeXml(T("undo")) << "</button>"
+         << "<button class=\"btn-ghost" << (!can_redo ? " disabled" : "") << "\" data-action=\"redo\" title=\"Ctrl+Y\">" << EscapeXml(T("redo")) << "</button>"
+         << "<button class=\"btn-green" << ((!connected_ || !has_scripts) ? " disabled" : "") << "\" data-action=\"save-db\">" << EscapeXml(T("saveToDb")) << "</button>"
          << "<button class=\"btn-blue" << (!has_scripts ? " disabled" : "") << "\" data-action=\"export-sql\">" << EscapeXml(T("export")) << "</button>"
          << "<button class=\"btn-danger" << ((!connected_ || !has_scripts) ? " disabled" : "") << "\" data-action=\"delete-db\">" << EscapeXml(T("delete")) << "</button>"
-         << "<button class=\"btn-orange\" data-action=\"clear-workspace\">" << EscapeXml(T("cancel")) << "</button>"
+         << "<button class=\"btn-orange" << (!has_scripts ? " disabled" : "") << "\" data-action=\"clear-workspace\">" << EscapeXml(T("close")) << "</button>"
+         << "<button class=\"btn-ghost\" data-action=\"toggle-fullscreen\" title=\"" << EscapeXml(T("fullscreen")) << "\">" << (fs ? "Win" : "F11") << "</button>"
          << "</div>";
 
     el->SetInnerRML(html.str());
@@ -455,10 +524,12 @@ void EditorController::RenderTopbar() {
 
 void EditorController::RenderContent() {
     if (!doc_) return;
-    if (IsWelcomeView() && active_tab_ == ActiveTab::Editor) {
-        RenderWelcome();
+    if (active_tab_ == ActiveTab::Templates) {
+        RenderTemplates();
     } else if (active_tab_ == ActiveTab::Sql) {
         RenderSqlPreview();
+    } else if (IsWelcomeView()) {
+        RenderWelcome();
     } else {
         RenderEditor();
     }
@@ -468,64 +539,66 @@ void EditorController::RenderWelcome() {
     auto* el = doc_->GetElementById("content-body");
     if (!el) return;
 
-    const auto& src_types = GetSourceTypes(settings_.core_profile);
-    const auto& events = GetEvents(settings_.core_profile);
-    const auto& actions = GetActions(settings_.core_profile);
+    bool is_hc = settings_.core_profile == CoreProfile::HeronCore;
+    auto all_tpls = GetAllTemplatesSorted(custom_templates_);
 
     std::ostringstream html;
     html << "<div class=\"welcome-container\">"
-         << "<div class=\"welcome-logo\">FluxSAI</div>"
+         << "<div class=\"hero-brand\">"
+         << "<span class=\"hero-flux\">Flux</span><span class=\"hero-sai\">SAI</span>"
+         << "<span class=\"hero-badge\">" << (is_hc ? "HeronCore BFA" : "TrinityCore") << "</span>"
+         << "</div>"
          << "<div class=\"welcome-title\">" << EscapeXml(T("welcomeTitle")) << "</div>"
          << "<div class=\"welcome-subtitle\">" << EscapeXml(T("welcomeText")) << "</div>";
 
-    html << "<div class=\"glass-card welcome-search-box\">"
-         << "<div class=\"search-mode-grid\">"
-         << "<div class=\"search-mode-row\">"
-         << "<button class=\"mode-btn" << (welcome_search_mode_ == SearchMode::Entry ? " active" : "") << "\" data-action=\"wc-mode\" data-val=\"entry\">" << EscapeXml(T("entryGuid")) << "</button>"
-         << "<button class=\"mode-btn" << (welcome_search_mode_ == SearchMode::Name ? " active" : "") << "\" data-action=\"wc-mode\" data-val=\"name\">" << EscapeXml(T("searchByName")) << "</button>"
-         << "</div><div class=\"search-mode-row\">"
-         << "<button class=\"mode-btn" << (welcome_search_mode_ == SearchMode::Action ? " active" : "") << "\" data-action=\"wc-mode\" data-val=\"action\">" << EscapeXml(T("searchByAction")) << "</button>"
-         << "<button class=\"mode-btn" << (welcome_search_mode_ == SearchMode::Event ? " active" : "") << "\" data-action=\"wc-mode\" data-val=\"event\">" << EscapeXml(T("searchByEvent")) << "</button>"
+    // 3 Quick-Start Cards (No redundant search box!)
+    html << "<div class=\"quick-grid\">"
+         << "<div class=\"quick-card\" data-action=\"new-script\">"
+         << "<div><span class=\"badge badge-blue\">+ New</span></div>"
+         << "<div class=\"quick-card-title\">" << EscapeXml(T("blankScript")) << "</div>"
+         << "<div class=\"quick-card-desc\">" << EscapeXml(T("blankScriptDesc")) << "</div>"
+         << "</div>"
+         << "<div class=\"quick-card\" data-action=\"tab-templates\">"
+         << "<div><span class=\"badge badge-cyan\">" << all_tpls.size() << " Templates</span></div>"
+         << "<div class=\"quick-card-title\">" << EscapeXml(T("browseTemplates")) << "</div>"
+         << "<div class=\"quick-card-desc\">" << EscapeXml(T("browseTemplatesDesc")) << "</div>"
+         << "</div>"
+         << "<div class=\"quick-card\" data-action=\"open-import\">"
+         << "<div><span class=\"badge badge-green\">.SQL</span></div>"
+         << "<div class=\"quick-card-title\">" << EscapeXml(T("import")) << " SQL</div>"
+         << "<div class=\"quick-card-desc\">" << EscapeXml(T("importSqlCardDesc")) << "</div>"
          << "</div></div>";
 
-    if (welcome_search_mode_ == SearchMode::Entry) {
-        html << "<input type=\"text\" class=\"text sidebar-field\" data-input=\"wc-entry\" placeholder=\"" << EscapeXml(T("entryGuid"))
-             << "\" value=\"" << EscapeXml(welcome_search_entry_) << "\" />";
-    } else if (welcome_search_mode_ == SearchMode::Name) {
-        html << "<input type=\"text\" class=\"text sidebar-field\" data-input=\"wc-name\" placeholder=\"" << EscapeXml(T("namePlaceholder"))
-             << "\" value=\"" << EscapeXml(welcome_search_name_) << "\" />";
-    } else {
-        const auto& opts = (welcome_search_mode_ == SearchMode::Action) ? actions : events;
-        html << "<select class=\"sidebar-field\" data-input=\"wc-ae-val\">";
-        for (const auto& o : opts) {
-            html << "<option value=\"" << o.value << "\"" << (o.value == welcome_search_ae_val_ ? " selected" : "") << ">"
-                 << o.value << ": " << EscapeXml(o.label) << "</option>";
-        }
-        html << "</select>";
+    // Popular bfa_world Templates Strip (Top 6)
+    html << "<div class=\"dashboard-section\">"
+         << "<div class=\"dashboard-section-header\">"
+         << "<div class=\"section-title\" style=\"margin-bottom:0;\">" << EscapeXml(T("popularTemplates")) << "</div>"
+         << "<button class=\"btn-ghost\" style=\"padding:3dp 10dp;font-size:11dp;\" data-action=\"tab-templates\">" << EscapeXml(T("allCategories")) << " (" << all_tpls.size() << ") &gt;</button>"
+         << "</div>"
+         << "<div class=\"popular-grid\">";
+    size_t pop_n = std::min<size_t>(all_tpls.size(), 6);
+    for (size_t i = 0; i < pop_n; ++i) {
+        const auto& tpl = all_tpls[i];
+        const std::string& tname = (settings_.lang == Lang::Hu) ? tpl.name_hu : tpl.name_en;
+        const std::string& tdesc = (settings_.lang == Lang::Hu) ? tpl.description_hu : tpl.description_en;
+        html << "<div class=\"popular-tpl-card\" data-action=\"use-template\" data-tpl=\"" << EscapeXml(tpl.id) << "\">"
+             << "<div style=\"display:flex;flex-direction:row;justify-content:space-between;align-items:center;margin-bottom:6dp;\">"
+             << "<span class=\"badge badge-cyan\">#" << (i + 1) << " · " << tpl.usage_count << "x</span>"
+             << "<span class=\"badge badge-purple\">" << EscapeXml(tpl.category) << "</span>"
+             << "</div>"
+             << "<div style=\"font-weight:bold;font-size:13dp;margin-bottom:4dp;\">" << EscapeXml(tname) << "</div>"
+             << "<div style=\"font-size:11dp;color:#8b949e;\">" << EscapeXml(tdesc) << "</div>"
+             << "</div>";
     }
-
-    html << "<select class=\"sidebar-field\" data-input=\"wc-type\">";
-    for (const auto& st : src_types) {
-        if (welcome_search_mode_ == SearchMode::Name && st.value > 1) continue;
-        html << "<option value=\"" << st.value << "\"" << (st.value == welcome_search_type_ ? " selected" : "") << ">"
-             << EscapeXml(st.label) << "</option>";
-    }
-    html << "</select>";
-
-    html << "<button class=\"btn-primary\" style=\"width:100%;\" data-action=\"wc-search\">" << EscapeXml(T("search")) << "</button>"
-         << "</div>";
-
-    if (!connected_) {
-        html << "<div class=\"welcome-conn-note\">" << EscapeXml(T("notConnectedShort")) << "</div>";
-    }
-
-    html << "<button class=\"btn-new-script\" style=\"width:190dp;\" data-action=\"new-script\">+ " << EscapeXml(T("newScript")) << "</button>";
+    html << "</div></div>";
 
     // Recent scripts
-    html << "<div class=\"recent-section\">"
-         << "<div class=\"section-title\">" << EscapeXml(T("recentScripts")) << "</div>"
-         << "<input type=\"text\" class=\"text\" style=\"width:100%;margin-bottom:4dp;\" data-input=\"recent-filter\" placeholder=\""
-         << EscapeXml(T("filter")) << "\" value=\"" << EscapeXml(recent_filter_) << "\" />";
+    html << "<div class=\"dashboard-section\">"
+         << "<div class=\"dashboard-section-header\">"
+         << "<div class=\"section-title\" style=\"margin-bottom:0;\">" << EscapeXml(T("recentScripts")) << "</div>"
+         << "<input type=\"text\" class=\"text\" style=\"width:220dp;\" data-input=\"recent-filter\" placeholder=\""
+         << EscapeXml(T("filter")) << "\" value=\"" << EscapeXml(recent_filter_) << "\" />"
+         << "</div>";
 
     std::string filt = ToLower(recent_filter_);
     int shown = 0;
@@ -560,6 +633,93 @@ void EditorController::RenderWelcome() {
     el->SetInnerRML(html.str());
 }
 
+void EditorController::RenderTemplates() {
+    auto* el = doc_->GetElementById("content-body");
+    if (!el) return;
+
+    auto all_tpls = GetAllTemplatesSorted(custom_templates_);
+    static const char* categories[] = {
+        "All", "Combat", "Quest", "GameObject", "Actionlist", "RP & Emote", "Waypoint", "Phasing", "Custom"
+    };
+
+    std::ostringstream html;
+    html << "<div class=\"glass-card templates-toolbar\">"
+         << "<div class=\"templates-top-row\">"
+         << "<div>"
+         << "<div style=\"font-size:17dp;font-weight:bold;\">" << EscapeXml(T("templatesTitle")) << "</div>"
+         << "<div style=\"font-size:12dp;color:#8b949e;\">" << EscapeXml(T("templatesSubtitle")) << "</div>"
+         << "</div>"
+         << "<div class=\"topbar-right\">"
+         << "<input type=\"text\" class=\"text\" style=\"width:220dp;\" data-input=\"tpl-filter\" placeholder=\"" << EscapeXml(T("filter"))
+         << "\" value=\"" << EscapeXml(template_filter_) << "\" />";
+    if (!scripts_.empty()) {
+        html << "<button class=\"btn-cyan\" data-action=\"open-save-tpl\">+ " << EscapeXml(T("saveAsTemplate")) << "</button>";
+    }
+    html << "</div></div>"
+         << "<div class=\"cat-pills-row\">";
+    for (const char* cat : categories) {
+        bool active = (template_category_ == cat);
+        html << "<button class=\"cat-pill" << (active ? " active" : "") << "\" data-action=\"tpl-cat\" data-val=\"" << cat << "\">"
+             << (std::string(cat) == "All" ? EscapeXml(T("allCategories")) : EscapeXml(cat))
+             << "</button>";
+    }
+    html << "</div></div>";
+
+    std::string filt = ToLower(template_filter_);
+    html << "<div class=\"templates-grid\">";
+    int rank = 0;
+    for (const auto& tpl : all_tpls) {
+        ++rank;
+        if (template_category_ != "All" && tpl.category != template_category_) continue;
+        const std::string& tname = (settings_.lang == Lang::Hu) ? tpl.name_hu : tpl.name_en;
+        const std::string& tdesc = (settings_.lang == Lang::Hu) ? tpl.description_hu : tpl.description_en;
+        if (!filt.empty()) {
+            std::string hay = ToLower(tname + " " + tdesc + " " + tpl.category);
+            if (hay.find(filt) == std::string::npos) continue;
+        }
+
+        html << "<div class=\"glass-card template-card\">"
+             << "<div>"
+             << "<div class=\"template-card-head\">"
+             << "<div style=\"display:flex;flex-direction:row;align-items:center;\">"
+             << (tpl.is_custom
+                 ? "<span class=\"badge badge-purple\" style=\"margin-right:6dp;\">Custom</span>"
+                 : ("<span class=\"badge badge-cyan\" style=\"margin-right:6dp;\">#" + std::to_string(rank) + " · " + std::to_string(tpl.usage_count) + "x</span>"))
+             << "<span class=\"badge badge-blue\" style=\"margin-right:6dp;\">" << EscapeXml(tpl.category) << "</span>"
+             << "<span class=\"badge badge-green\">" << EscapeXml(GetSourceTypeLabel(settings_.core_profile, tpl.source_type)) << "</span>"
+             << "</div>"
+             << "<span style=\"font-size:11dp;color:#8b949e;\">" << tpl.rows.size() << " " << EscapeXml(T("rows")) << "</span>"
+             << "</div>"
+             << "<div class=\"template-card-title\">" << EscapeXml(tname) << "</div>"
+             << "<div class=\"template-card-desc\">" << EscapeXml(tdesc) << "</div>"
+             << "<div class=\"template-preview-row\">";
+        size_t max_prev = std::min<size_t>(tpl.rows.size(), 4);
+        for (size_t ri = 0; ri < max_prev; ++ri) {
+            const auto& r = tpl.rows[ri];
+            html << "<span class=\"badge badge-orange\">"
+                 << EscapeXml(GetEventLabel(settings_.core_profile, r.event_type))
+                 << " -&gt; "
+                 << EscapeXml(GetActionLabel(settings_.core_profile, r.action_type))
+                 << "</span>";
+        }
+        if (tpl.rows.size() > max_prev) {
+            html << "<span class=\"badge badge-blue\">+" << (tpl.rows.size() - max_prev) << " more</span>";
+        }
+        html << "</div></div>"
+             << "<div class=\"template-card-actions\">";
+        if (tpl.is_custom) {
+            html << "<button class=\"btn-danger\" data-action=\"del-tpl\" data-tpl=\"" << EscapeXml(tpl.id) << "\">" << EscapeXml(T("delete")) << "</button>";
+        }
+        if (!scripts_.empty()) {
+            html << "<button class=\"btn-blue\" data-action=\"append-template\" data-tpl=\"" << EscapeXml(tpl.id) << "\">" << EscapeXml(T("appendToScript")) << "</button>";
+        }
+        html << "<button class=\"btn-primary\" data-action=\"use-template\" data-tpl=\"" << EscapeXml(tpl.id) << "\">" << EscapeXml(T("useAsNew")) << "</button>"
+             << "</div></div>";
+    }
+    html << "</div>";
+    el->SetInnerRML(html.str());
+}
+
 void EditorController::RenderEditor() {
     auto* el = doc_->GetElementById("content-body");
     if (!el) return;
@@ -589,6 +749,8 @@ void EditorController::RenderEditor() {
 
     html << "<div class=\"script-header-right\">"
          << "<span class=\"badge badge-green\">" << groups.size() << " " << EscapeXml(T("events")) << "</span>"
+         << "<button class=\"btn-cyan\" data-action=\"tab-templates\">+ " << EscapeXml(T("fromTemplate")) << "</button>"
+         << "<button class=\"btn-ghost\" data-action=\"toggle-uistyle\">" << EscapeXml(is_compact ? T("compact") : T("classic")) << "</button>"
          << "<button class=\"btn-ghost\" data-action=\"expand-all\">" << EscapeXml(T("expandAll")) << "</button>"
          << "<button class=\"btn-ghost\" data-action=\"collapse-all\">" << EscapeXml(T("collapseAll")) << "</button>"
          << "<button class=\"btn-ghost\" data-action=\"select-all\">" << EscapeXml(T("selectAll")) << "</button>"
@@ -853,7 +1015,7 @@ void EditorController::RenderEditor() {
                     if (!act_params.empty() || !tgt_params.empty() || has_coords) {
                         html << "<div class=\"compact-row\">";
                         for (const auto& p : act_params) {
-                            uint32_t v = (p.index == 1) ? r.action_param1 : (p.index == 2) ? r.action_param2 : (p.index == 3) ? r.action_param3 : (p.index == 4) ? r.action_param4 : (p.index == 5) ? r.action_param5 : r.action_param6;
+                            int32_t v = (p.index == 1) ? r.action_param1 : (p.index == 2) ? r.action_param2 : (p.index == 3) ? r.action_param3 : (p.index == 4) ? r.action_param4 : (p.index == 5) ? r.action_param5 : r.action_param6;
                             html << "<span class=\"param-pill\"><span class=\"pill-label\">" << EscapeXml(p.label) << "</span>"
                                  << "<input type=\"text\" class=\"text pill-input\" data-input=\"act-param\" data-ridx=\"" << ri << "\" data-pidx=\"" << p.index << "\" value=\"" << v << "\" /></span>";
                         }
@@ -873,7 +1035,7 @@ void EditorController::RenderEditor() {
                 } else {
                     html << "<div class=\"classic-grid\">";
                     for (const auto& p : act_params) {
-                        uint32_t v = (p.index == 1) ? r.action_param1 : (p.index == 2) ? r.action_param2 : (p.index == 3) ? r.action_param3 : (p.index == 4) ? r.action_param4 : (p.index == 5) ? r.action_param5 : r.action_param6;
+                        int32_t v = (p.index == 1) ? r.action_param1 : (p.index == 2) ? r.action_param2 : (p.index == 3) ? r.action_param3 : (p.index == 4) ? r.action_param4 : (p.index == 5) ? r.action_param5 : r.action_param6;
                         html << "<div class=\"classic-cell\"><div class=\"field-label\">" << EscapeXml(p.label) << "</div>"
                              << "<input type=\"text\" class=\"text\" data-input=\"act-param\" data-ridx=\"" << ri << "\" data-pidx=\"" << p.index << "\" value=\"" << v << "\" /></div>";
                     }
@@ -1011,21 +1173,51 @@ void EditorController::RenderModal() {
              << "</div></div>";
     } else if (active_modal_ == ModalType::NewScript) {
         const auto& src_types = GetSourceTypes(settings_.core_profile);
+        const ScriptTemplate* pending_tpl = pending_template_id_.empty() ? nullptr : FindTemplateById(pending_template_id_);
+        std::string title = pending_tpl
+            ? (settings_.lang == Lang::Hu ? pending_tpl->name_hu : pending_tpl->name_en)
+            : T("newScript");
         html << "<div class=\"modal-box\" data-action=\"stop-prop\">"
-             << "<div class=\"modal-header\"><div class=\"modal-title\"><span class=\"badge badge-purple\">+</span><span>" << EscapeXml(T("newScript")) << "</span></div>"
+             << "<div class=\"modal-header\"><div class=\"modal-title\"><span class=\"badge badge-purple\">+</span><span>" << EscapeXml(title) << "</span></div>"
              << "<button class=\"hdr-icon-btn\" data-action=\"close-modal\">X</button></div>"
              << "<div class=\"modal-body\">"
              << "<div class=\"field-col\" style=\"margin-bottom:12dp;margin-right:0;\"><div class=\"field-label\">" << EscapeXml(T("entryGuid")) << "</div>"
-             << "<input type=\"text\" class=\"text\" style=\"width:100%;\" data-input=\"new-entry\" value=\"" << EscapeXml(new_script_entry_) << "\" /></div>"
-             << "<div class=\"field-col\" style=\"margin-right:0;\"><div class=\"field-label\">Source Type</div>"
-             << "<select style=\"width:100%;\" data-input=\"new-type\">";
-        for (const auto& st : src_types) {
-            html << "<option value=\"" << st.value << "\"" << (st.value == new_script_type_ ? " selected" : "") << ">" << EscapeXml(st.label) << "</option>";
+             << "<input type=\"text\" class=\"text\" style=\"width:100%;\" data-input=\"new-entry\" value=\"" << EscapeXml(new_script_entry_) << "\" /></div>";
+        if (!pending_tpl) {
+            html << "<div class=\"field-col\" style=\"margin-right:0;\"><div class=\"field-label\">Source Type</div>"
+                 << "<select style=\"width:100%;\" data-input=\"new-type\">";
+            for (const auto& st : src_types) {
+                html << "<option value=\"" << st.value << "\"" << (st.value == new_script_type_ ? " selected" : "") << ">" << EscapeXml(st.label) << "</option>";
+            }
+            html << "</select></div>";
+        } else {
+            html << "<div class=\"msg-banner success\">" << pending_tpl->rows.size() << " " << EscapeXml(T("rows"))
+                 << " · " << EscapeXml(GetSourceTypeLabel(settings_.core_profile, pending_tpl->source_type)) << "</div>";
         }
-        html << "</select></div></div>"
+        html << "</div>"
              << "<div class=\"modal-footer\">"
              << "<button class=\"btn-ghost\" data-action=\"close-modal\">" << EscapeXml(T("cancel")) << "</button>"
              << "<button class=\"btn-primary\" data-action=\"confirm-new-script\">" << EscapeXml(T("create")) << "</button>"
+             << "</div></div>";
+    } else if (active_modal_ == ModalType::SaveTemplate) {
+        html << "<div class=\"modal-box\" data-action=\"stop-prop\">"
+             << "<div class=\"modal-header\"><div class=\"modal-title\"><span class=\"badge badge-cyan\">+</span><span>" << EscapeXml(T("saveAsTemplate")) << "</span></div>"
+             << "<button class=\"hdr-icon-btn\" data-action=\"close-modal\">X</button></div>"
+             << "<div class=\"modal-body\">"
+             << "<div class=\"field-col\" style=\"margin-bottom:10dp;margin-right:0;\"><div class=\"field-label\">" << EscapeXml(T("templateName")) << "</div>"
+             << "<input type=\"text\" class=\"text\" style=\"width:100%;\" data-input=\"save-tpl-name\" value=\"" << EscapeXml(save_tpl_name_) << "\" /></div>"
+             << "<div class=\"field-col\" style=\"margin-bottom:10dp;margin-right:0;\"><div class=\"field-label\">" << EscapeXml(T("templateCategory")) << "</div>"
+             << "<select style=\"width:100%;\" data-input=\"save-tpl-cat\">";
+        static const char* cats[] = {"Custom", "Combat", "Quest", "GameObject", "Actionlist", "RP & Emote", "Waypoint", "Phasing"};
+        for (const char* c : cats) {
+            html << "<option value=\"" << c << "\"" << (save_tpl_cat_ == c ? " selected" : "") << ">" << c << "</option>";
+        }
+        html << "</select></div>"
+             << "<div class=\"field-col\" style=\"margin-right:0;\"><div class=\"field-label\">" << EscapeXml(T("templateDesc")) << "</div>"
+             << "<input type=\"text\" class=\"text\" style=\"width:100%;\" data-input=\"save-tpl-desc\" value=\"" << EscapeXml(save_tpl_desc_) << "\" /></div>"
+             << "</div><div class=\"modal-footer\">"
+             << "<button class=\"btn-ghost\" data-action=\"close-modal\">" << EscapeXml(T("cancel")) << "</button>"
+             << "<button class=\"btn-primary\" data-action=\"confirm-save-tpl\">" << EscapeXml(T("save")) << "</button>"
              << "</div></div>";
     } else if (active_modal_ == ModalType::Import) {
         html << "<div class=\"modal-box wide\" data-action=\"stop-prop\">"
@@ -1169,7 +1361,7 @@ void EditorController::RenderPopup() {
             html << "<div class=\"popup-item" << (o.value == select_current_val_ ? " selected" : "") << "\" data-action=\"pick-select\" data-val=\"" << o.value << "\">"
                  << "<div class=\"popup-item-title\">" << EscapeXml(title) << "</div>";
             if (!tip.empty()) {
-                html << "<div class=\"popup-item-desc\">" << EscapeXml(tip) << "</div>";
+                html << "<div class=\"popup-item-sub\">" << EscapeXml(tip) << "</div>";
             }
             html << "</div>";
         }
@@ -1306,6 +1498,32 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
             : "Switched to TrinityCore / BfaCore mode", "info");
         return;
     }
+    if (action == "toggle-theme") {
+        settings_.theme = (settings_.theme == Theme::Dark) ? Theme::Light : Theme::Dark;
+        storage_.SaveSettings(settings_);
+        ApplyBodyThemeClass();
+        RenderSidebar();
+        return;
+    }
+    if (action == "toggle-lang") {
+        settings_.lang = (settings_.lang == Lang::En) ? Lang::Hu : Lang::En;
+        storage_.SaveSettings(settings_);
+        RenderAll();
+        return;
+    }
+    if (action == "toggle-uistyle") {
+        settings_.ui_style = (settings_.ui_style == UiStyle::Compact) ? UiStyle::Classic : UiStyle::Compact;
+        storage_.SaveSettings(settings_);
+        RenderEditor();
+        return;
+    }
+    if (action == "toggle-fullscreen") {
+        if (toggle_fullscreen_) toggle_fullscreen_();
+        RenderTopbar();
+        return;
+    }
+    if (action == "undo") { Undo(); return; }
+    if (action == "redo") { Redo(); return; }
 
     // Options modal toggles
     if (action == "set-core") {
@@ -1399,12 +1617,6 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
         RenderSidebar();
         return;
     }
-    if (action == "wc-mode") {
-        welcome_search_mode_ = parse_mode(el->GetAttribute<Rml::String>("data-val", "entry"));
-        if (welcome_search_mode_ == SearchMode::Name && welcome_search_type_ > 1) welcome_search_type_ = 0;
-        RenderWelcome();
-        return;
-    }
     if (action == "sb-search") {
         if (sidebar_search_mode_ == SearchMode::Name && !sidebar_search_name_.empty()) {
             DoSearchName(sidebar_search_name_, sidebar_search_type_);
@@ -1418,17 +1630,51 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
         }
         return;
     }
-    if (action == "wc-search") {
-        if (welcome_search_mode_ == SearchMode::Name && !welcome_search_name_.empty()) {
-            DoSearchName(welcome_search_name_, welcome_search_type_);
-        } else if (welcome_search_mode_ == SearchMode::Action) {
-            DoSearchActionOrEvent("action", welcome_search_ae_val_, welcome_search_type_);
-        } else if (welcome_search_mode_ == SearchMode::Event) {
-            DoSearchActionOrEvent("event", welcome_search_ae_val_, welcome_search_type_);
-        } else {
-            int64_t e = ParseI64(welcome_search_entry_, 0);
-            if (e != 0) DoSearchEntry(e, welcome_search_type_);
+    if (action == "pick-search-page") {
+        size_t pg = static_cast<size_t>(ParseInt(el->GetAttribute<Rml::String>("data-page", "0")));
+        LoadNameSearchPage(pg);
+        return;
+    }
+
+    // Templates actions
+    if (action == "tpl-cat") {
+        template_category_ = el->GetAttribute<Rml::String>("data-val", "All");
+        RenderTemplates();
+        return;
+    }
+    if (action == "use-template") {
+        std::string tid = el->GetAttribute<Rml::String>("data-tpl", "");
+        if (const auto* tpl = FindTemplateById(tid)) {
+            if (current_entry_ != 0 && scripts_.empty()) {
+                ApplyTemplateAsNew(tid, current_entry_);
+            } else {
+                pending_template_id_ = tid;
+                new_script_entry_ = current_entry_ != 0 ? std::to_string(current_entry_) : "90001";
+                new_script_type_ = tpl->source_type;
+                active_modal_ = ModalType::NewScript;
+                RenderModal();
+            }
         }
+        return;
+    }
+    if (action == "append-template") {
+        AppendTemplateToActive(el->GetAttribute<Rml::String>("data-tpl", ""));
+        return;
+    }
+    if (action == "open-save-tpl") {
+        save_tpl_name_ = "Custom Script " + std::to_string(current_entry_);
+        save_tpl_desc_.clear();
+        save_tpl_cat_ = "Custom";
+        active_modal_ = ModalType::SaveTemplate;
+        RenderModal();
+        return;
+    }
+    if (action == "confirm-save-tpl") {
+        SaveCurrentAsCustomTemplate();
+        return;
+    }
+    if (action == "del-tpl") {
+        DeleteCustomTemplate(el->GetAttribute<Rml::String>("data-tpl", ""));
         return;
     }
 
@@ -1465,6 +1711,7 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
     // New Script
     if (action == "new-script") {
         if (current_entry_ == 0) {
+            pending_template_id_.clear();
             new_script_entry_.clear();
             new_script_type_ = 0;
             active_modal_ = ModalType::NewScript;
@@ -1478,7 +1725,13 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
         int64_t e = ParseI64(new_script_entry_, 0);
         if (e != 0) {
             active_modal_ = ModalType::None;
-            CreateNewScript(e, new_script_type_);
+            if (!pending_template_id_.empty()) {
+                std::string tid = pending_template_id_;
+                pending_template_id_.clear();
+                ApplyTemplateAsNew(tid, e);
+            } else {
+                CreateNewScript(e, new_script_type_);
+            }
             RenderModal();
         } else {
             ShowToast("Enter a valid Entry / GUID", "error");
@@ -1488,6 +1741,7 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
 
     // Topbar
     if (action == "tab-editor") { active_tab_ = ActiveTab::Editor; RenderTopbar(); RenderContent(); return; }
+    if (action == "tab-templates") { active_tab_ = ActiveTab::Templates; RenderTopbar(); RenderContent(); return; }
     if (action == "tab-sql") { active_tab_ = ActiveTab::Sql; RenderTopbar(); RenderContent(); return; }
     if (action == "save-db") { if (connected_ && !scripts_.empty()) SaveAllToDb(); return; }
     if (action == "export-sql") { if (!scripts_.empty()) ExportToSqlFile(); return; }
@@ -1842,10 +2096,10 @@ void EditorController::HandleInputChange(Rml::Element* target, bool from_keydown
     if (input_id == "sb-type") { sidebar_search_type_ = static_cast<uint8_t>(ParseInt(val)); return; }
     if (input_id == "sb-ae-val") { sidebar_search_ae_val_ = ParseInt(val); return; }
 
-    if (input_id == "wc-entry") { welcome_search_entry_ = val; if (from_keydown_enter && !val.empty()) DoSearchEntry(ParseI64(val), welcome_search_type_); return; }
-    if (input_id == "wc-name") { welcome_search_name_ = val; if (from_keydown_enter && !val.empty()) DoSearchName(val, welcome_search_type_); return; }
-    if (input_id == "wc-type") { welcome_search_type_ = static_cast<uint8_t>(ParseInt(val)); return; }
-    if (input_id == "wc-ae-val") { welcome_search_ae_val_ = ParseInt(val); return; }
+    if (input_id == "tpl-filter") { template_filter_ = val; if (from_keydown_enter) RenderTemplates(); return; }
+    if (input_id == "save-tpl-name") { save_tpl_name_ = val; return; }
+    if (input_id == "save-tpl-desc") { save_tpl_desc_ = val; return; }
+    if (input_id == "save-tpl-cat") { save_tpl_cat_ = val; return; }
 
     if (input_id == "recent-filter") { recent_filter_ = val; if (from_keydown_enter) RenderWelcome(); return; }
     if (input_id == "popup-filter") { select_filter_ = val; RenderPopup(); return; }
@@ -1898,7 +2152,7 @@ void EditorController::HandleInputChange(Rml::Element* target, bool from_keydown
             } else if (input_id == "ev-chance") {
                 r.event_chance = static_cast<uint8_t>(std::clamp(ParseInt(val, 100), 0, 100));
             } else if (input_id == "ev-phase") {
-                r.event_phase_mask = static_cast<uint8_t>(ParseInt(val));
+                r.event_phase_mask = static_cast<uint16_t>(ParseU32(val));
             } else if (input_id == "ev-diffs") {
                 r.difficulties = val;
             } else if (input_id == "ev-str") {
@@ -1917,7 +2171,7 @@ void EditorController::HandleInputChange(Rml::Element* target, bool from_keydown
         auto& r = scripts_[ri];
         if (input_id == "act-param") {
             int pidx = ParseInt(el->GetAttribute<Rml::String>("data-pidx", "1"));
-            uint32_t v = ParseU32(val);
+            int32_t v = static_cast<int32_t>(ParseI64(val));
             if (pidx == 1) r.action_param1 = v;
             else if (pidx == 2) r.action_param2 = v;
             else if (pidx == 3) r.action_param3 = v;
@@ -2433,16 +2687,101 @@ void EditorController::OpenActionListModal(int action_list_id) {
     });
 }
 
+const ScriptTemplate* EditorController::FindTemplateById(const std::string& template_id) const {
+    for (const auto& t : GetBuiltinTemplates()) {
+        if (t.id == template_id) return &t;
+    }
+    for (const auto& t : custom_templates_) {
+        if (t.id == template_id) return &t;
+    }
+    return nullptr;
+}
+
+void EditorController::ApplyTemplateAsNew(const std::string& template_id, int64_t entry) {
+    const auto* tpl = FindTemplateById(template_id);
+    if (!tpl) return;
+    PushHistory();
+    current_entry_ = entry;
+    current_source_type_ = tpl->source_type;
+    current_is_online_ = false;
+    search_result_.reset();
+    InstantiateTemplate(*tpl, settings_.core_profile, entry, scripts_, conditions_);
+    expanded_groups_.clear();
+    for (const auto& g : GroupByEvent(scripts_)) {
+        expanded_groups_.insert(g.event_id);
+    }
+    active_tab_ = ActiveTab::Editor;
+    FlushAutoSave();
+    RenderAll();
+    ShowToast(T("templateApplied"), "success");
+}
+
+void EditorController::AppendTemplateToActive(const std::string& template_id) {
+    const auto* tpl = FindTemplateById(template_id);
+    if (!tpl) return;
+    PushHistory();
+    if (current_entry_ == 0) current_entry_ = 90001;
+    AppendTemplateToScript(*tpl, settings_.core_profile, current_entry_, current_source_type_, scripts_, conditions_);
+    expanded_groups_.clear();
+    for (const auto& g : GroupByEvent(scripts_)) {
+        expanded_groups_.insert(g.event_id);
+    }
+    active_tab_ = ActiveTab::Editor;
+    MarkDirtyForAutoSave();
+    RenderAll();
+    ShowToast(T("templateAppended"), "success");
+}
+
+void EditorController::SaveCurrentAsCustomTemplate() {
+    if (scripts_.empty()) return;
+    std::string name = save_tpl_name_.empty() ? ("Custom " + std::to_string(current_entry_)) : save_tpl_name_;
+    ScriptTemplate t;
+    t.id = "custom_" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+    t.name_en = name;
+    t.name_hu = name;
+    t.description_en = save_tpl_desc_.empty() ? ("Saved from entry " + std::to_string(current_entry_)) : save_tpl_desc_;
+    t.description_hu = t.description_en;
+    t.category = save_tpl_cat_.empty() ? "Custom" : save_tpl_cat_;
+    t.source_type = current_source_type_;
+    t.usage_count = 1;
+    t.rows = scripts_;
+    t.conditions = conditions_;
+    t.is_custom = true;
+    custom_templates_.push_back(std::move(t));
+    storage_.SaveCustomTemplates(custom_templates_);
+    active_modal_ = ModalType::None;
+    RenderModal();
+    if (active_tab_ == ActiveTab::Templates) RenderTemplates();
+    ShowToast(T("templateSaved"), "success");
+}
+
+void EditorController::DeleteCustomTemplate(const std::string& template_id) {
+    auto it = std::remove_if(custom_templates_.begin(), custom_templates_.end(), [&](const ScriptTemplate& t) {
+        return t.id == template_id;
+    });
+    if (it != custom_templates_.end()) {
+        custom_templates_.erase(it, custom_templates_.end());
+        storage_.SaveCustomTemplates(custom_templates_);
+        RenderTemplates();
+        ShowToast("Template removed", "info");
+    }
+}
+
 void EditorController::RunSmokeExercise() {
-    // 1. Create a script in HeronCore Compact Dark mode
-    CreateNewScript(66254, 0);
+    // 1. Welcome view already rendered; open Templates browser
+    active_tab_ = ActiveTab::Templates;
+    RenderAll();
+
+    // 2. Apply top bfa_world template as a new script in HeronCore Compact Dark mode
+    ApplyTemplateAsNew("tpl_ranged_caster_mana", 66254);
     AddConditionForRow(0);
 
-    // 2. Toggle to SQL preview
+    // 3. Toggle to SQL preview
     active_tab_ = ActiveTab::Sql;
     RenderAll();
 
-    // 3. Toggle to Classic Light TrinityCore mode
+    // 4. Toggle to Classic Light TrinityCore mode
     settings_.core_profile = CoreProfile::TrinityCore;
     settings_.ui_style = UiStyle::Classic;
     settings_.theme = Theme::Light;
@@ -2450,7 +2789,7 @@ void EditorController::RunSmokeExercise() {
     ApplyBodyThemeClass();
     RenderAll();
 
-    // 4. Open Options modal and return cleanly
+    // 5. Open Options modal and return cleanly
     active_modal_ = ModalType::Options;
     RenderModal();
 }

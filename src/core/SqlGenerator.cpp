@@ -149,7 +149,7 @@ std::string GenerateConditionInsertSQL(CoreProfile profile, const ConditionRow& 
         oss << "INSERT INTO `conditions` (`SourceTypeOrReferenceId`, `SourceGroup`, `SourceEntry`, `SourceId`, "
                "`ElseGroup`, `ConditionTypeOrReference`, `ConditionTarget`, "
                "`ConditionValue1`, `ConditionValue2`, `ConditionValue3`, "
-               "`NegativeCondition`, `ErrorTextId`, `ScriptName`) VALUES\n"
+               "`NegativeCondition`, `ErrorTextId`, `ScriptName`, `Comment`) VALUES\n"
             << "(" << cond.source_type_or_reference_id
             << ", " << cond.source_group
             << ", " << cond.source_entry
@@ -162,7 +162,8 @@ std::string GenerateConditionInsertSQL(CoreProfile profile, const ConditionRow& 
             << ", " << cond.condition_value3
             << ", " << (cond.negative_condition ? 1 : 0)
             << ", " << cond.error_text_id
-            << ", '" << EscapeSqlString(cond.script_name) << "');";
+            << ", '" << EscapeSqlString(cond.script_name) << "'"
+            << ", '" << EscapeSqlString(cond.comment) << "');";
     } else {
         oss << "INSERT INTO `conditions` (`SourceTypeOrReferenceId`, `SourceGroup`, `SourceEntry`, `SourceId`, "
                "`ElseGroup`, `ConditionTypeOrReference`, `ConditionTarget`, "

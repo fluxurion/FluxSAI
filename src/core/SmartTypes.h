@@ -60,7 +60,7 @@ struct SmartScriptRow {
     uint16_t link = 0;
     std::string difficulties; // HeronCore `Difficulties` column
     uint8_t event_type = 0;
-    uint8_t event_phase_mask = 0;
+    uint16_t event_phase_mask = 0;
     uint8_t event_chance = 100;
     uint32_t event_flags = 0;
     uint32_t event_param1 = 0;
@@ -70,12 +70,12 @@ struct SmartScriptRow {
     uint32_t event_param5 = 0;
     std::string event_param_string; // TrinityCore `event_param_string` column
     uint16_t action_type = 0;
-    uint32_t action_param1 = 0;
-    uint32_t action_param2 = 0;
-    uint32_t action_param3 = 0;
-    uint32_t action_param4 = 0;
-    uint32_t action_param5 = 0;
-    uint32_t action_param6 = 0;
+    int32_t action_param1 = 0;
+    int32_t action_param2 = 0;
+    int32_t action_param3 = 0;
+    int32_t action_param4 = 0;
+    int32_t action_param5 = 0;
+    int32_t action_param6 = 0;
     uint8_t target_type = 0;
     uint32_t target_param1 = 0;
     uint32_t target_param2 = 0;
@@ -111,7 +111,7 @@ struct EventGroup {
     std::string key;
     std::string event_id; // e.g. "ev-0"
     uint8_t event_type = 0;
-    uint8_t event_phase_mask = 0;
+    uint16_t event_phase_mask = 0;
     uint8_t event_chance = 100;
     uint32_t event_flags = 0;
     uint32_t event_param1 = 0;
@@ -170,6 +170,20 @@ struct AppSettings {
     SaveMode save_mode = SaveMode::Auto;
     DbConfig db;
     bool has_saved_db = false;
+};
+
+struct ScriptTemplate {
+    std::string id;
+    std::string name_en;
+    std::string name_hu;
+    std::string description_en;
+    std::string description_hu;
+    std::string category; // Combat, Quest, GameObject, Actionlist, RP & Emote, Waypoint, Phasing, Custom
+    uint8_t source_type = 0;
+    int usage_count = 0;
+    std::vector<SmartScriptRow> rows;
+    std::vector<ConditionRow> conditions;
+    bool is_custom = false;
 };
 
 inline SmartScriptRow CreateEmptyScriptRow(int64_t entryorguid = 0, uint8_t source_type = 0) {

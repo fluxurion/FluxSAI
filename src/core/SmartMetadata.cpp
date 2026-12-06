@@ -547,8 +547,8 @@ const std::vector<EnumOption>& GetActions(CoreProfile profile) {
         {231, "CAST_SPELL_OFFSET", "SpellId, Triggered(0/1)"},
         {232, "STORE_VARIABLE_DECIMAL", "VarId, Number"},
         {233, "PLAY_SPELL_VISUAL_KIT", "SpellVisualKitId, KitType, Duration"},
-        {235, "SET_INGAME_PHASE_ID", "PhaseId, Apply(0/1)"},
-        {236, "SET_INGAME_PHASE_GROUP", "PhaseGroupId, Apply(0/1)"},
+        {235, "SET_INGAME_PHASE_ID", "PhaseId, Apply (1=Add / 0=Remove)"},
+        {236, "SET_INGAME_PHASE_GROUP", "PhaseGroupId, Apply (1=Add / 0=Remove)"},
     };
 
     return profile == CoreProfile::HeronCore ? hc_actions : tc_actions;

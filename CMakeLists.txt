@@ -70,6 +70,7 @@ endif()
 set(FLUXSAI_SOURCES
     src/main.cpp
     src/core/I18n.cpp
+    src/core/ScriptTemplates.cpp
     src/core/SmartMetadata.cpp
     src/core/SqlGenerator.cpp
     src/core/SqlParser.cpp

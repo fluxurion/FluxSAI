@@ -20,6 +20,7 @@ private:
     bool Init();
     void Shutdown();
     void LoadFonts();
+    void UpdateDpiScale(SDL_Window* window, Rml::Context* context);
 };
 
 } // namespace flux

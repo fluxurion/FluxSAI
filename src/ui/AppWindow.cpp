@@ -12,6 +12,7 @@
 #include <SDL_syswm.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -20,6 +21,38 @@
 namespace flux {
 
 namespace {
+
+void EnablePerMonitorDpiAwareness() {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (!user32) return;
+    using SetDpiCtxFn = BOOL(WINAPI*)(HANDLE);
+    if (auto fn = reinterpret_cast<SetDpiCtxFn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"))) {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (HANDLE)-4
+        if (fn(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4)))) return;
+    }
+    using SetDpiAwareFn = BOOL(WINAPI*)();
+    if (auto fn = reinterpret_cast<SetDpiAwareFn>(GetProcAddress(user32, "SetProcessDPIAware"))) {
+        fn();
+    }
+}
+
+float QueryWindowDpiScale(SDL_Window* window) {
+    SDL_SysWMinfo wm{};
+    SDL_VERSION(&wm.version);
+    if (SDL_GetWindowWMInfo(window, &wm)) {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (user32) {
+            using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+            if (auto fn = reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow"))) {
+                UINT dpi = fn(wm.info.win.window);
+                if (dpi >= 96) {
+                    return std::clamp(static_cast<float>(dpi) / 96.0f, 1.0f, 2.5f);
+                }
+            }
+        }
+    }
+    return 1.0f;
+}
 
 class CountingSystemInterface : public SystemInterface_SDL {
 public:
@@ -63,7 +96,24 @@ void AppWindow::LoadFonts() {
     try_load("arial.ttf", true);
 }
 
+void AppWindow::UpdateDpiScale(SDL_Window* window, Rml::Context* context) {
+    if (!window || !context) return;
+    float scale = QueryWindowDpiScale(window);
+    int win_w = 0, win_h = 0, draw_w = 0, draw_h = 0;
+    SDL_GetWindowSize(window, &win_w, &win_h);
+    SDL_GL_GetDrawableSize(window, &draw_w, &draw_h);
+    if (win_w > 0 && draw_w > win_w) {
+        float ratio = static_cast<float>(draw_w) / static_cast<float>(win_w);
+        scale = std::max(scale, std::clamp(ratio, 1.0f, 2.5f));
+    }
+    context->SetDensityIndependentPixelRatio(scale);
+}
+
 int AppWindow::Run(bool smoke_test) {
+    EnablePerMonitorDpiAwareness();
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "0");
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_EVENTS) != 0) {
         std::cerr << "SDL_Init failed: " << SDL_GetError() << std::endl;
         return 1;
@@ -77,17 +127,26 @@ int AppWindow::Run(bool smoke_test) {
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 
+    SDL_Rect usable{0, 0, 1920, 1080};
+    if (SDL_GetDisplayUsableBounds(0, &usable) != 0) {
+        usable = {0, 0, 1920, 1080};
+    }
+    int init_w = std::clamp(usable.w * 88 / 100, 1100, 1920);
+    int init_h = std::clamp(usable.h * 88 / 100, 700, 1080);
+
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (smoke_test) {
         flags |= SDL_WINDOW_HIDDEN;
+    } else {
+        flags |= SDL_WINDOW_MAXIMIZED;
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "FluxSAI — SmartAI Editor",
+        "FluxSAI — SmartAI Studio",
         SDL_WINDOWPOS_CENTERED,
         SDL_WINDOWPOS_CENTERED,
-        1360,
-        840,
+        init_w,
+        init_h,
         flags);
     if (!window) {
         std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << std::endl;
@@ -95,7 +154,7 @@ int AppWindow::Run(bool smoke_test) {
         return 1;
     }
 
-    SDL_SetWindowMinimumSize(window, 980, 640);
+    SDL_SetWindowMinimumSize(window, 1024, 660);
 
     // Set Win32 window icon from embedded resource
     SDL_SysWMinfo wm{};
@@ -139,7 +198,7 @@ int AppWindow::Run(bool smoke_test) {
 
     LoadFonts();
 
-    int win_w = 1360, win_h = 840;
+    int win_w = init_w, win_h = init_h;
     SDL_GL_GetDrawableSize(window, &win_w, &win_h);
     render_iface->SetViewport(win_w, win_h);
 
@@ -153,6 +212,18 @@ int AppWindow::Run(bool smoke_test) {
         SDL_Quit();
         return 1;
     }
+    UpdateDpiScale(window, context);
+
+    bool is_fullscreen = false;
+    auto toggle_fullscreen = [&]() {
+        is_fullscreen = !is_fullscreen;
+        if (is_fullscreen) {
+            SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        } else {
+            SDL_SetWindowFullscreen(window, 0);
+            SDL_MaximizeWindow(window);
+        }
+    };
 
     BackgroundRenderer bg;
     bg.Initialize();
@@ -163,6 +234,7 @@ int AppWindow::Run(bool smoke_test) {
     }
 
     auto controller = std::make_unique<EditorController>(context, ui_root);
+    controller->SetFullscreenHandler(toggle_fullscreen, [&]() { return is_fullscreen; });
     if (!controller->Initialize()) {
         std::cerr << "Failed to initialize EditorController (ui_root=" << ui_root << ")" << std::endl;
         controller.reset();
@@ -214,13 +286,20 @@ int AppWindow::Run(bool smoke_test) {
             }
             if (ev.type == SDL_WINDOWEVENT) {
                 if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                    ev.window.event == SDL_WINDOWEVENT_RESIZED) {
+                    ev.window.event == SDL_WINDOWEVENT_RESIZED ||
+                    ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
                     SDL_GL_GetDrawableSize(window, &win_w, &win_h);
                     render_iface->SetViewport(win_w, win_h);
                     context->SetDimensions(Rml::Vector2i(win_w, win_h));
+                    UpdateDpiScale(window, context);
                 }
             }
             if (ev.type == SDL_KEYDOWN) {
+                if (ev.key.keysym.sym == SDLK_F11) {
+                    toggle_fullscreen();
+                    controller->RenderTopbarPublic();
+                    continue;
+                }
                 bool ctrl = (ev.key.keysym.mod & KMOD_CTRL) != 0;
                 bool shift = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
                 if (controller->HandleGlobalKey(ev.key.keysym.sym, ctrl, shift)) {
