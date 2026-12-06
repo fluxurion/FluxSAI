@@ -727,6 +727,9 @@
 
 /* ── Event Group Cards ── */
 .event-group-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
     margin-bottom: 12dp;
     overflow: hidden;
 }
@@ -966,11 +969,17 @@
 }
 
 .action-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
     padding: 10dp 12dp;
     margin-bottom: 8dp;
 }
 
 .cond-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
     padding: 10dp 12dp;
     margin-bottom: 8dp;
     border-color: rgba(57, 208, 216, 48);
