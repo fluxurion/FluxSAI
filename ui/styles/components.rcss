@@ -285,7 +285,8 @@
     justify-content: space-between;
     padding: 0 16dp;
     border-bottom-width: 1dp;
-    border-bottom-color: rgba(56, 68, 84, 140);
+    background-color: #101723;
+    border-bottom-color: #2b384a;
 }
 
 .topbar-left {

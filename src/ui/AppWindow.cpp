@@ -36,6 +36,32 @@ void EnablePerMonitorDpiAwareness() {
     }
 }
 
+void ApplyNativeWindowTheme(HWND hwnd, bool light) {
+    if (!hwnd) return;
+    static const auto set_attribute = []() -> HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD) {
+        // DWM is optional: keep native window controls on older Windows too.
+        const HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return dwm ? reinterpret_cast<HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD)>(
+                         GetProcAddress(dwm, "DwmSetWindowAttribute")) : nullptr;
+    }();
+    if (!set_attribute) return;
+
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = sizeof(contrast);
+    const bool high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+                               (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const BOOL dark = !light && !high_contrast;
+    if (FAILED(set_attribute(hwnd, 20, &dark, sizeof(dark))))
+        set_attribute(hwnd, 19, &dark, sizeof(dark)); // Older Windows 10 builds.
+
+    // Windows 11: blend the title bar into the toolbar, or use system colors in high contrast.
+    constexpr COLORREF system_color = 0xffffffff;
+    const COLORREF caption = dark ? RGB(16, 23, 35) : system_color;
+    const COLORREF text = dark ? RGB(230, 237, 243) : system_color;
+    set_attribute(hwnd, 35, &caption, sizeof(caption));
+    set_attribute(hwnd, 36, &text, sizeof(text));
+}
+
 float QueryWindowDpiScale(SDL_Window* window) {
     SDL_SysWMinfo wm{};
     SDL_VERSION(&wm.version);
@@ -134,12 +160,7 @@ int AppWindow::Run(bool smoke_test) {
     int init_w = std::clamp(usable.w * 88 / 100, 1100, 1920);
     int init_h = std::clamp(usable.h * 88 / 100, 700, 1080);
 
-    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (smoke_test) {
-        flags |= SDL_WINDOW_HIDDEN;
-    } else {
-        flags |= SDL_WINDOW_MAXIMIZED;
-    }
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN;
 
     SDL_Window* window = SDL_CreateWindow(
         "FluxSAI — SmartAI Studio",
@@ -157,10 +178,11 @@ int AppWindow::Run(bool smoke_test) {
     SDL_SetWindowMinimumSize(window, 1024, 660);
 
     // Set Win32 window icon from embedded resource
+    HWND hwnd = nullptr;
     SDL_SysWMinfo wm{};
     SDL_VERSION(&wm.version);
     if (SDL_GetWindowWMInfo(window, &wm)) {
-        HWND hwnd = wm.info.win.window;
+        hwnd = wm.info.win.window;
         HICON hicon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
         if (!hicon) hicon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), L"IDI_ICON1", IMAGE_ICON, 0, 0, LR_DEFAULTSIZE));
         if (hicon) {
@@ -247,6 +269,13 @@ int AppWindow::Run(bool smoke_test) {
         return 1;
     }
 
+    bool light_theme = controller->IsLightTheme();
+    ApplyNativeWindowTheme(hwnd, light_theme);
+    if (!smoke_test) {
+        SDL_MaximizeWindow(window);
+        SDL_ShowWindow(window);
+    }
+
     if (smoke_test) {
         auto render_frame = [&](float t) {
             controller->Tick();
@@ -310,6 +339,10 @@ int AppWindow::Run(bool smoke_test) {
         }
 
         controller->Tick();
+        if (const bool current = controller->IsLightTheme(); current != light_theme) {
+            light_theme = current;
+            ApplyNativeWindowTheme(hwnd, light_theme);
+        }
         context->Update();
 
         float elapsed = static_cast<float>(SDL_GetTicks64() - start_ticks) / 1000.0f;

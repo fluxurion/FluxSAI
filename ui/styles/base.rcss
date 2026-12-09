@@ -85,9 +85,9 @@ scrollbarhorizontal sliderbar {
 .glass-event {
     background-color: rgba(20, 27, 39, 212);
     border-width: 1dp;
-    border-color: rgba(88, 166, 255, 45);
+    border-color: #303f54;
     border-left-width: 3dp;
-    border-left-color: #58a6ff;
+    border-left-color: #72aff9;
     border-radius: 10dp;
     box-shadow: 0 3dp 14dp rgba(0, 0, 0, 95);
 }

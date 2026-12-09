@@ -108,6 +108,11 @@ body.theme-light .template-card-desc,
 body.theme-light .field-label,
 body.theme-light .section-title,
 body.theme-light .pill-label,
+body.theme-light .topbar {
+    background-color: #f8fafc;
+    border-bottom-color: #d8e0eb;
+}
+
 body.theme-light .topbar-hint {
     color: #57606a;
 }
