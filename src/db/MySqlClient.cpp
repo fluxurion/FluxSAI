@@ -2,6 +2,8 @@
 
 #include <mysql.h>
 #include <cstdlib>
+#include <iomanip>
+#include <limits>
 #include <sstream>
 #include <unordered_set>
 
@@ -492,9 +494,14 @@ bool MySqlClient::FetchCreatureTemplateInfo(
 
 bool MySqlClient::InsertScript(const SmartScriptRow& row, CoreProfile profile, std::string& out_error) {
     std::lock_guard<std::mutex> lock(mutex_);
+    return InsertScriptUnlocked(row, profile, out_error);
+}
+
+bool MySqlClient::InsertScriptUnlocked(const SmartScriptRow& row, CoreProfile profile, std::string& out_error) {
     if (!conn_) { out_error = "Not connected to database"; return false; }
 
     std::ostringstream sql;
+    sql << std::setprecision(std::numeric_limits<float>::max_digits10);
     if (profile == CoreProfile::HeronCore) {
         sql << "INSERT INTO smart_scripts (entryorguid, source_type, id, link, Difficulties, "
                "event_type, event_phase_mask, event_chance, event_flags, "
@@ -608,6 +615,10 @@ bool MySqlClient::FetchAllConditionsForEntry(
 
 bool MySqlClient::InsertCondition(const ConditionRow& row, CoreProfile profile, std::string& out_error) {
     std::lock_guard<std::mutex> lock(mutex_);
+    return InsertConditionUnlocked(row, profile, out_error);
+}
+
+bool MySqlClient::InsertConditionUnlocked(const ConditionRow& row, CoreProfile profile, std::string& out_error) {
     if (!conn_) { out_error = "Not connected to database"; return false; }
 
     std::ostringstream sql;
@@ -653,6 +664,61 @@ bool MySqlClient::DeleteConditionsForSmartEvent(int32_t source_entry, uint32_t s
         out_error = std::string("Delete failed: ") + mysql_error(conn_);
         return false;
     }
+    return true;
+}
+
+bool MySqlClient::ReadSnapshot(int64_t entry, uint8_t source, CoreProfile profile, bool for_update,
+                               ScriptSnapshot& out, std::string& error) {
+    const auto e = std::to_string(entry), s = std::to_string(source);
+    const std::string lock = for_update ? " FOR UPDATE" : "";
+    out = {};
+    return QuerySmartScriptsInternal(conn_, "WHERE entryorguid = " + e + " AND source_type = " + s + lock,
+               profile, out.rows, error) &&
+           QueryConditionsInternal(conn_, "WHERE SourceTypeOrReferenceId = 22 AND SourceEntry = " + e +
+               " AND SourceId = " + s + lock, profile, out.conditions, error);
+}
+
+bool MySqlClient::FetchSnapshot(int64_t entry, uint8_t source, CoreProfile profile,
+                                ScriptSnapshot& out, std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!conn_) { error = "Not connected to database"; return false; }
+    return ReadSnapshot(entry, source, profile, false, out, error);
+}
+
+bool MySqlClient::SaveSnapshot(int64_t entry, uint8_t source, CoreProfile profile,
+                               const ScriptSnapshot& expected, const ScriptSnapshot& desired, std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!conn_) { error = "Not connected to database"; return false; }
+    const auto exec = [&](const std::string& sql) {
+        if (mysql_query(conn_, sql.c_str()) == 0) return true;
+        error = mysql_error(conn_);
+        return false;
+    };
+    if (!exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ") || !exec("START TRANSACTION")) return false;
+    const auto rollback = [&]() { mysql_rollback(conn_); return false; };
+    // Reject non-transactional tables rather than promising a rollback they cannot provide.
+    if (!exec("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+              "AND TABLE_NAME IN ('smart_scripts', 'conditions') AND ENGINE = 'InnoDB'")) return rollback();
+    MYSQL_RES* engines = mysql_store_result(conn_);
+    const auto result = engines ? mysql_fetch_row(engines) : nullptr;
+    const bool transactional = result && SafeU32(result[0]) == 2;
+    if (engines) mysql_free_result(engines);
+    if (!transactional) { error = "Safe save requires both tables to use InnoDB."; return rollback(); }
+    ScriptSnapshot latest;
+    if (!ReadSnapshot(entry, source, profile, true, latest, error)) return rollback();
+    if (!SameSnapshot(latest, expected, profile)) {
+        error = "Database changed after review. Reopen the review before saving.";
+        return rollback();
+    }
+    const auto e = std::to_string(entry), s = std::to_string(source);
+    if (!exec("DELETE FROM smart_scripts WHERE entryorguid = " + e + " AND source_type = " + s) ||
+        !exec("DELETE FROM conditions WHERE SourceTypeOrReferenceId = 22 AND SourceEntry = " + e + " AND SourceId = " + s))
+        return rollback();
+    for (const auto& row : desired.rows)
+        if (!InsertScriptUnlocked(row, profile, error)) return rollback();
+    for (const auto& cond : desired.conditions)
+        if (!InsertConditionUnlocked(cond, profile, error)) return rollback();
+    if (!exec("COMMIT")) return rollback();
     return true;
 }
 

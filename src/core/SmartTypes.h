@@ -87,6 +87,7 @@ struct SmartScriptRow {
     float target_o = 0.0f;
     std::string comment;
     int ui_event_id = -1; // internal UI grouping id
+    bool operator==(const SmartScriptRow&) const = default;
 };
 
 struct ConditionRow {
@@ -105,6 +106,7 @@ struct ConditionRow {
     uint32_t error_text_id = 0;
     std::string script_name;
     std::string comment; // HeronCore optional `Comment` column
+    bool operator==(const ConditionRow&) const = default;
 };
 
 struct EventGroup {
@@ -130,6 +132,7 @@ struct DbConfig {
     std::string user = "trinity";
     std::string password = "trinity";
     std::string database = "world";
+    bool operator==(const DbConfig&) const = default;
 };
 
 struct TemplateEntry {

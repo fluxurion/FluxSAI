@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../core/SmartTypes.h"
+#include "../core/ScriptReview.h"
 #include <mutex>
 #include <optional>
 #include <string>
@@ -70,7 +70,15 @@ public:
     bool InsertCondition(const ConditionRow& row, CoreProfile profile, std::string& out_error);
     bool DeleteConditionsForSmartEvent(int32_t source_entry, uint32_t source_id, std::string& out_error);
 
+    bool FetchSnapshot(int64_t entry, uint8_t source, CoreProfile profile, ScriptSnapshot& out, std::string& error);
+    bool SaveSnapshot(int64_t entry, uint8_t source, CoreProfile profile, const ScriptSnapshot& expected,
+                      const ScriptSnapshot& desired, std::string& error);
+
 private:
+    bool ReadSnapshot(int64_t entry, uint8_t source, CoreProfile profile, bool for_update,
+                      ScriptSnapshot& out, std::string& error);
+    bool InsertScriptUnlocked(const SmartScriptRow&, CoreProfile, std::string&);
+    bool InsertConditionUnlocked(const ConditionRow&, CoreProfile, std::string&);
     MYSQL* OpenRawConnection(const DbConfig& cfg, std::string& out_error) const;
     std::string Escape(MYSQL* conn, const std::string& s) const;
 

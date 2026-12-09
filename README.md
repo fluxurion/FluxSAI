@@ -27,6 +27,8 @@ A native C++20 desktop application for editing **HeronCore** and **TrinityCore /
 - **Searchable Dropdowns & Flag Bitmask Popup** — Filter events, actions, targets, and conditions by ID, name, or tooltip
 - **Direct MySQL 8.0 Integration** — Asynchronous non-blocking queries for Entry/GUID, Name, Action, and Event search, Save to DB, Delete, and Timed Actionlist inspection
 - **Column-Aware SQL Import & Syntax-Highlighted SQL Preview** — Parses both HeronCore (31-col) and TrinityCore (30-col) `smart_scripts` / `conditions` dumps
+- **Reviewed database saves** — Review SmartScript and condition additions, updates, and removals before confirming. Validation errors block saving; warnings do not. Online loads provide a baseline for conflict detection, and confirmation checks the reviewed snapshot again inside an InnoDB transaction.
+- **Script-chain navigation** — Follow `LINK` targets and jump back to the calling row, or inspect a Timed Actionlist and close it to return to its caller.
 - **Bilingual UI (EN / HU)** & Auto-Save / Offline Cache in `%APPDATA%\FluxSAI`
 
 ## Prerequisites

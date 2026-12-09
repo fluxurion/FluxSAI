@@ -160,6 +160,7 @@ void EditorController::Tick() {
 }
 
 bool EditorController::HandleGlobalKey(int sdl_keycode, bool ctrl, bool shift) {
+    if (active_modal_ == ModalType::SaveReview && review_busy_) return true;
     if (sdl_keycode == SDLK_ESCAPE) {
         if (active_popup_ != PopupType::None) {
             active_popup_ = PopupType::None;
@@ -280,31 +281,76 @@ int EditorController::NextUiEventId() const {
     return max_id + 1;
 }
 
-bool EditorController::ValidateScripts(std::string& out_error) const {
-    if (current_entry_ == 0) {
-        out_error = "Entry/GUID cannot be 0";
-        return false;
-    }
-    std::unordered_set<uint16_t> seen_ids;
+std::vector<EditorController::ValidationIssue> EditorController::ValidateScripts() const {
+    std::vector<ValidationIssue> issues;
+    const auto report = [&](int row, const char* en, const char* hu, bool warning = false) {
+        issues.push_back({row, warning, L(en, hu)});
+    };
+    const auto profile = settings_.core_profile;
+    const auto has = [](const auto& options, int value) {
+        return std::any_of(options.begin(), options.end(), [value](const auto& o) { return o.value == value; });
+    };
+    if (!current_entry_ || !has(GetSourceTypes(profile), current_source_type_))
+        report(-1, "Invalid Entry/GUID or unsupported source type.", "Érvénytelen Entry/GUID vagy nem támogatott forrástípus.");
+    std::map<uint16_t, const SmartScriptRow*> ids;
     for (const auto& r : scripts_) {
-        if (r.entryorguid == 0) {
-            out_error = "Row " + std::to_string(r.id) + ": Entry/GUID is 0";
-            return false;
+        if (!ids.emplace(r.id, &r).second) report(r.id, "Duplicate row ID.", "Ismétlődő sorazonosító.");
+        if (r.entryorguid != current_entry_ || r.source_type != current_source_type_)
+            report(r.id, "Row belongs to a different entry/source.", "A sor másik bejegyzéshez vagy forráshoz tartozik.");
+        if (r.event_chance > 100) report(r.id, "Event chance must be 0–100.", "Az esemény esélye 0–100 lehet.");
+        if (!has(GetEvents(profile), r.event_type)) report(r.id, "Unsupported event.", "Nem támogatott esemény.");
+        if (!r.action_type || !has(GetActions(profile), r.action_type)) report(r.id, "Missing or unsupported action.", "Hiányzó vagy nem támogatott művelet.");
+        if (!has(GetTargets(profile), r.target_type)) report(r.id, "Unsupported target.", "Nem támogatott célpont.");
+        if (r.action_type == 80 && r.action_param1 <= 0)
+            report(r.id, "Timed Actionlist ID should be positive.", "A Timed Actionlist azonosítója legyen pozitív.", true);
+    }
+    for (const auto& r : scripts_) {
+        if (!r.link) continue;
+        const auto dest = ids.find(r.link);
+        if (dest == ids.end()) report(r.id, "Missing link destination.", "Hiányzik a link célja.");
+        else if (dest->second->event_type != 61) report(r.id, "Link destination does not use the LINK event.", "A link célja nem LINK esemény.");
+    }
+    std::unordered_set<uint16_t> done;
+    for (const auto& [id, row] : ids) {
+        if (done.count(id)) continue;
+        std::unordered_set<uint16_t> path;
+        auto current = row;
+        while (current && !done.count(current->id)) {
+            if (!path.insert(current->id).second) {
+                report(current->id, "Circular link chain.", "Körkörös linklánc.");
+                break;
+            }
+            auto next = current->link ? ids.find(current->link) : ids.end();
+            current = next == ids.end() ? nullptr : next->second;
         }
-        if (r.event_type == 0 && r.action_type == 0) {
-            out_error = "Row " + std::to_string(r.id) + ": Both event and action type are 0 (NONE)";
-            return false;
-        }
-        if (r.event_chance > 100) {
-            out_error = "Row " + std::to_string(r.id) + ": Event chance must be 0-100";
-            return false;
-        }
-        if (!seen_ids.insert(r.id).second) {
-            out_error = "Duplicate row ID: " + std::to_string(r.id);
-            return false;
+        done.insert(path.begin(), path.end());
+    }
+    for (const auto& c : conditions_) {
+        const int row = c.source_group && c.source_group <= 65536 ? static_cast<int>(c.source_group - 1) : -1;
+        if (c.source_type_or_reference_id != 22 || c.source_entry != current_entry_ || c.source_id != current_source_type_)
+            report(row, "Condition belongs to a different entry/source.", "A feltétel másik bejegyzéshez vagy forráshoz tartozik.");
+        if (row < 0 || !ids.count(static_cast<uint16_t>(row)))
+            report(-1, "Condition has no matching script row.", "A feltételhez nem tartozik scriptsor.");
+        if (c.condition_type_or_reference >= 0 && !has(GetConditionTypes(profile), c.condition_type_or_reference))
+            report(row, "Unsupported condition type.", "Nem támogatott feltételtípus.");
+    }
+    return issues;
+}
+
+void EditorController::JumpToRow(uint16_t id) {
+    auto groups = GroupByEvent(scripts_);
+    for (const auto& group : groups) {
+        for (size_t i : group.rows) {
+            if (scripts_[i].id != id) continue;
+            active_modal_ = ModalType::None;
+            active_tab_ = ActiveTab::Editor;
+            expanded_groups_.insert(group.event_id);
+            RenderAll();
+            if (auto* row = doc_->GetElementById("script-row-" + std::to_string(i))) row->ScrollIntoView();
+            return;
         }
     }
-    return true;
+    ShowToast(L("Row not found.", "A sor nem található."), "error");
 }
 
 void EditorController::ApplyBodyThemeClass() {
@@ -512,7 +558,7 @@ void EditorController::RenderTopbar() {
     html << "<div class=\"topbar-right\">"
          << "<button class=\"btn-ghost" << (!can_undo ? " disabled" : "") << "\" data-action=\"undo\" title=\"Ctrl+Z\">" << EscapeXml(T("undo")) << "</button>"
          << "<button class=\"btn-ghost" << (!can_redo ? " disabled" : "") << "\" data-action=\"redo\" title=\"Ctrl+Y\">" << EscapeXml(T("redo")) << "</button>"
-         << "<button class=\"btn-green" << ((!connected_ || !has_scripts) ? " disabled" : "") << "\" data-action=\"save-db\">" << EscapeXml(T("saveToDb")) << "</button>"
+         << "<button class=\"btn-green" << ((!connected_ || current_entry_ == 0) ? " disabled" : "") << "\" data-action=\"save-db\">" << EscapeXml(T("saveToDb")) << "</button>"
          << "<button class=\"btn-blue" << (!has_scripts ? " disabled" : "") << "\" data-action=\"export-sql\">" << EscapeXml(T("export")) << "</button>"
          << "<button class=\"btn-danger" << ((!connected_ || !has_scripts) ? " disabled" : "") << "\" data-action=\"delete-db\">" << EscapeXml(T("delete")) << "</button>"
          << "<button class=\"btn-orange" << (!has_scripts ? " disabled" : "") << "\" data-action=\"clear-workspace\">" << EscapeXml(T("close")) << "</button>"
@@ -976,9 +1022,12 @@ void EditorController::RenderEditor() {
                 std::string act_tip = GetActionTooltip(settings_.core_profile, r.action_type);
                 std::string tgt_tip = GetTargetTooltip(settings_.core_profile, r.target_type);
 
-                html << "<div class=\"glass-action action-card\">"
+                html << "<div class=\"glass-action action-card\" id=\"script-row-" << ri << "\">"
                      << "<div class=\"action-top-row\">"
                      << "<span class=\"badge badge-purple\">#" << r.id << "</span>";
+                if (r.link) html << "<button class=\"btn-ghost\" data-action=\"follow-link\" data-from=\"" << r.id << "\" data-id=\"" << r.link << "\">LINK #" << r.link << "</button>";
+                if (!row_back_.empty() && row_back_.back() != r.id)
+                    html << "<button class=\"btn-ghost\" data-action=\"row-back\">" << L("Back", "Vissza") << "</button>";
 
                 if (!is_compact) {
                     html << "<span class=\"pill-label\" style=\"margin-left:4dp;\">LINK:</span>"
@@ -998,7 +1047,7 @@ void EditorController::RenderEditor() {
                     html << "<span class=\"info-icon\" title=\"" << EscapeXml(tip) << "\">(i)</span>";
                 }
                 if (r.action_type == 80 && r.action_param1 > 0 && connected_) {
-                    html << "<button class=\"btn-blue\" style=\"padding:3dp 8dp;font-size:11dp;\" data-action=\"open-actionlist\" data-alid=\"" << r.action_param1 << "\">Actionlist #" << r.action_param1 << "</button>";
+                    html << "<button class=\"btn-blue\" style=\"padding:3dp 8dp;font-size:11dp;\" data-action=\"open-actionlist\" data-from=\"" << r.id << "\" data-alid=\"" << r.action_param1 << "\">Actionlist #" << r.action_param1 << "</button>";
                 }
 
                 html << "<div class=\"card-right-actions\">"
@@ -1117,7 +1166,31 @@ void EditorController::RenderModal() {
     std::ostringstream html;
     html << "<div class=\"modal-overlay\" data-action=\"close-modal\">";
 
-    if (active_modal_ == ModalType::Options) {
+    if (active_modal_ == ModalType::SaveReview) {
+        html << "<div class=\"modal-box wide\" data-action=\"stop-prop\"><div class=\"modal-header\"><div class=\"modal-title\">"
+             << L("Review database save", "Adatbázismentés ellenőrzése") << "</div></div><div class=\"modal-body\">";
+        for (const auto& issue : review_issues_) {
+            html << "<div class=\"msg-banner" << (issue.warning ? "" : " error") << "\">";
+            if (issue.row >= 0) html << "<button class=\"btn-ghost\" data-action=\"jump-row\" data-id=\"" << issue.row << "\">#" << issue.row << "</button> ";
+            html << (issue.warning ? L("Warning: ", "Figyelmeztetés: ") : L("Error: ", "Hiba: ")) << EscapeXml(issue.message) << "</div>";
+        }
+        if (review_busy_) html << "<p>" << L("Working…", "Folyamatban…") << "</p>";
+        if (!review_error_.empty()) html << "<div class=\"msg-banner error\">" << EscapeXml(review_error_) << "</div>";
+        if (review_) {
+            if (review_->conflict) html << "<div class=\"msg-banner error\">" << L("Database changed since loading. Reload and reconcile your edits before saving.", "Az adatbázis megváltozott a betöltés óta. Mentés előtt töltsd újra az adatokat és egyeztesd a módosításaidat.") << "</div>";
+            if (review_->changes.empty()) html << "<p>" << L("No database changes.", "Nincs adatbázis-változás.") << "</p>";
+            for (const auto& c : review_->changes) {
+                html << "<div class=\"glass-action action-card\"><strong>" << (c.kind == '+' ? L("Added", "Hozzáadva") : c.kind == '-' ? L("Deleted", "Törölve") : L("Modified", "Módosítva")) << "</strong>";
+                if (!c.before.empty()) html << "<div style=\"white-space:pre-wrap;\">- " << EscapeXml(c.before) << "</div>";
+                if (!c.after.empty()) html << "<div style=\"white-space:pre-wrap;\">+ " << EscapeXml(c.after) << "</div>";
+                html << "</div>";
+            }
+        }
+        html << "</div><div class=\"modal-footer\"><button class=\"btn-ghost\" data-action=\"close-modal\">" << EscapeXml(T("close")) << "</button>";
+        if (!review_busy_ && MatchesReview() && !review_->conflict && !review_->changes.empty())
+            html << "<button class=\"btn-green\" data-action=\"confirm-save\">" << EscapeXml(T("saveToDb")) << "</button>";
+        html << "</div></div>";
+    } else if (active_modal_ == ModalType::Options) {
         bool is_hc = settings_.core_profile == CoreProfile::HeronCore;
         html << "<div class=\"modal-box\" data-action=\"stop-prop\">"
              << "<div class=\"modal-header\"><div class=\"modal-title\"><span class=\"badge badge-purple\">*</span><span>" << EscapeXml(T("options")) << "</span></div>"
@@ -1453,8 +1526,24 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
     Rml::Element* el = FindAncestorWithAttr(target, "data-action", action);
     if (!el) return;
 
+    if (action == "confirm-save") { ConfirmSave(); return; }
+    if (action == "jump-row" || action == "follow-link") {
+        if (action == "follow-link") row_back_.push_back(static_cast<uint16_t>(ParseInt(el->GetAttribute<Rml::String>("data-from", "0"))));
+        JumpToRow(static_cast<uint16_t>(ParseInt(el->GetAttribute<Rml::String>("data-id", "0"))));
+        return;
+    }
+    if (action == "row-back" && !row_back_.empty()) {
+        auto id = row_back_.back();
+        row_back_.pop_back();
+        JumpToRow(id);
+        return;
+    }
     if (action == "stop-prop") return;
-    if (action == "close-modal") { active_modal_ = ModalType::None; RenderModal(); return; }
+    if (action == "close-modal") {
+        if (active_modal_ == ModalType::SaveReview && review_busy_) return;
+        if (active_modal_ == ModalType::ActionList && action_list_origin_) { JumpToRow(*action_list_origin_); return; }
+        active_modal_ = ModalType::None; RenderModal(); return;
+    }
     if (action == "close-popup") { active_popup_ = PopupType::None; RenderPopup(); return; }
 
     // Sidebar / Options / DB
@@ -1743,7 +1832,7 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
     if (action == "tab-editor") { active_tab_ = ActiveTab::Editor; RenderTopbar(); RenderContent(); return; }
     if (action == "tab-templates") { active_tab_ = ActiveTab::Templates; RenderTopbar(); RenderContent(); return; }
     if (action == "tab-sql") { active_tab_ = ActiveTab::Sql; RenderTopbar(); RenderContent(); return; }
-    if (action == "save-db") { if (connected_ && !scripts_.empty()) SaveAllToDb(); return; }
+    if (action == "save-db") { if (connected_ && current_entry_ != 0) SaveAllToDb(); return; }
     if (action == "export-sql") { if (!scripts_.empty()) ExportToSqlFile(); return; }
     if (action == "copy-sql") { CopySqlToClipboard(); return; }
     if (action == "delete-db") { if (connected_ && !scripts_.empty()) DeleteAllFromDb(); return; }
@@ -1757,7 +1846,7 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
         return;
     }
     if (action == "clear-export") { active_modal_ = ModalType::None; ExportToSqlFile(); ClearWorkspace(); return; }
-    if (action == "clear-save") { active_modal_ = ModalType::None; SaveAllToDb(); ClearWorkspace(); return; }
+    if (action == "clear-save") { SaveAllToDb(); if (active_modal_ == ModalType::SaveReview) clear_after_review_ = true; return; }
     if (action == "clear-discard") { active_modal_ = ModalType::None; ClearWorkspace(); return; }
 
     // Search Pager
@@ -2063,7 +2152,9 @@ void EditorController::HandleClick(Rml::Element* target, int /*mouse_button*/) {
         return;
     }
     if (action == "open-actionlist") {
+        const auto origin = static_cast<uint16_t>(ParseInt(el->GetAttribute<Rml::String>("data-from", "0")));
         OpenActionListModal(ParseInt(el->GetAttribute<Rml::String>("data-alid", "0")));
+        action_list_origin_ = origin;
         return;
     }
     if (action == "open-al-in-editor") {
@@ -2223,10 +2314,12 @@ void EditorController::HandleInputChange(Rml::Element* target, bool from_keydown
     }
 }
 
-void EditorController::DoSearchEntry(int64_t entry, uint8_t source_type) {
+void EditorController::DoSearchEntry(int64_t entry, uint8_t source_type, bool keep_search) {
     current_entry_ = entry;
     current_source_type_ = source_type;
     if (!connected_) {
+        baseline_.reset();
+        row_back_.clear();
         std::vector<SmartScriptRow> cached_rows;
         std::vector<ConditionRow> cached_conds;
         if (storage_.LoadCachedRows(entry, source_type, cached_rows, cached_conds)) {
@@ -2251,29 +2344,29 @@ void EditorController::DoSearchEntry(int64_t entry, uint8_t source_type) {
     }
 
     CoreProfile prof = settings_.core_profile;
-    RunAsyncDb([this, entry, source_type, prof]() {
-        std::vector<SmartScriptRow> rows;
-        std::vector<ConditionRow> conds;
+    RunAsyncDb([this, entry, source_type, prof, keep_search]() {
+        ScriptSnapshot snapshot;
         std::string err;
-        bool ok = db_.FetchScripts(entry, source_type, prof, rows, err);
+        bool ok = db_.FetchSnapshot(entry, source_type, prof, snapshot, err);
         std::optional<CreatureTemplateInfo> tmpl;
         if (ok) {
-            std::string cerr;
-            db_.FetchAllConditionsForEntry(static_cast<int32_t>(entry), prof, conds, cerr);
             if (source_type == 0 && entry > 0) {
                 std::string terr;
                 db_.FetchCreatureTemplateInfo(static_cast<uint32_t>(entry), prof, tmpl, terr);
             }
         }
-        return [this, ok, err, rows, conds, tmpl, entry, source_type]() mutable {
+        return [this, ok, err, snapshot, tmpl, entry, source_type, prof, keep_search]() mutable {
+            if (current_entry_ != entry || current_source_type_ != source_type || settings_.core_profile != prof) return;
             if (!ok) {
                 ShowToast(err, "error");
                 return;
             }
-            scripts_ = std::move(rows);
-            conditions_ = std::move(conds);
+            SetBaseline(snapshot);
+            row_back_.clear();
+            scripts_ = std::move(snapshot.rows);
+            conditions_ = std::move(snapshot.conditions);
             current_is_online_ = true;
-            search_result_.reset();
+            if (!keep_search) search_result_.reset();
             history_ = {scripts_};
             history_idx_ = 0;
             expanded_groups_.clear();
@@ -2344,33 +2437,7 @@ void EditorController::LoadNameSearchPage(size_t page) {
     if (!search_result_.has_value() || search_entry_pages_.empty()) return;
     search_page_ = std::min(page, search_entry_pages_.size() - 1);
     int64_t target_entry = search_entry_pages_[search_page_];
-    current_entry_ = target_entry;
-    current_is_online_ = true;
-    scripts_.clear();
-    for (const auto& s : search_result_->scripts) {
-        if (s.entryorguid == target_entry) scripts_.push_back(s);
-    }
-    conditions_.clear();
-    expanded_groups_.clear();
-    auto groups = GroupByEvent(scripts_);
-    if (groups.size() <= 5) {
-        for (const auto& g : groups) expanded_groups_.insert(g.event_id);
-    }
-    active_tab_ = ActiveTab::Editor;
-    RenderAll();
-
-    CoreProfile prof = settings_.core_profile;
-    RunAsyncDb([this, target_entry, prof]() {
-        std::vector<ConditionRow> conds;
-        std::string err;
-        db_.FetchAllConditionsForEntry(static_cast<int32_t>(target_entry), prof, conds, err);
-        return [this, target_entry, conds]() {
-            if (current_entry_ == target_entry) {
-                conditions_ = conds;
-                RenderEditor();
-            }
-        };
-    });
+    DoSearchEntry(target_entry, current_source_type_, true);
 }
 
 void EditorController::CreateNewScript(int64_t entry, uint8_t source_type) {
@@ -2542,36 +2609,74 @@ void EditorController::DeleteCondition(size_t cond_idx) {
     RenderEditor();
 }
 
+std::optional<ScriptSnapshot> EditorController::ExistingBaseline() const {
+    if (baseline_ && baseline_->entry == current_entry_ && baseline_->source == current_source_type_ &&
+        baseline_->profile == settings_.core_profile && baseline_->config == settings_.db) return baseline_->db;
+    return std::nullopt;
+}
+
+void EditorController::SetBaseline(const ScriptSnapshot& snapshot) {
+    baseline_ = Review{current_entry_, current_source_type_, settings_.core_profile, settings_.db, snapshot};
+}
+
+bool EditorController::MatchesReview() const {
+    return connected_ && review_ && review_->entry == current_entry_ && review_->source == current_source_type_ &&
+        review_->profile == settings_.core_profile && review_->config == settings_.db &&
+        SameSnapshot(review_->desired, {scripts_, conditions_}, review_->profile);
+}
+
 void EditorController::SaveAllToDb() {
-    if (!connected_) { ShowToast(T("notConnectedShort"), "error"); return; }
-    std::string verr;
-    if (!ValidateScripts(verr)) { ShowToast("Validation: " + verr, "error"); return; }
-
-    auto rows = scripts_;
-    auto conds = conditions_;
-    int64_t entry = current_entry_;
-    CoreProfile prof = settings_.core_profile;
-
-    RunAsyncDb([this, rows, conds, entry, prof]() -> std::function<void()> {
+    if (!connected_ || review_busy_ || !pending_tasks_.empty()) return;
+    clear_after_review_ = false;
+    review_issues_ = ValidateScripts();
+    review_error_.clear();
+    review_.reset();
+    active_modal_ = ModalType::SaveReview;
+    const bool invalid = std::any_of(review_issues_.begin(), review_issues_.end(), [](const auto& issue) { return !issue.warning; });
+    if (invalid) { RenderModal(); return; }
+    Review request{current_entry_, current_source_type_, settings_.core_profile, settings_.db, {}, {scripts_, conditions_}};
+    auto baseline = ExistingBaseline();
+    review_busy_ = true;
+    RenderModal();
+    RunAsyncDb([this, request = std::move(request), baseline = std::move(baseline)]() mutable -> std::function<void()> {
         std::string err;
-        for (const auto& r : rows) {
-            if (!db_.InsertScript(r, prof, err)) {
-                return [this, err]() { ShowToast(err, "error"); };
+        if (db_.FetchSnapshot(request.entry, request.source, request.profile, request.db, err)) {
+            const auto prof = request.profile;
+            request.conflict = baseline && !SameSnapshot(*baseline, request.db, prof);
+            const auto before = NormalizeSnapshot(request.db, prof), after = NormalizeSnapshot(request.desired, prof);
+            DiffRows(before.rows, after.rows, [](const auto& row) { return row.id; },
+                [prof](const auto& row) { return GenerateInsertSQL(prof, row); }, request.changes);
+            DiffRows(before.conditions, after.conditions, ConditionKey,
+                [prof](const auto& row) { return GenerateConditionInsertSQL(prof, row); }, request.changes);
+        } else if (err.empty()) err = "Could not fetch database snapshot.";
+        return [this, request = std::move(request), err]() mutable {
+            review_busy_ = false;
+            review_error_ = err;
+            if (err.empty()) review_ = std::move(request);
+            RenderModal();
+        };
+    });
+}
+
+void EditorController::ConfirmSave() {
+    if (review_busy_ || !pending_tasks_.empty() || !MatchesReview() || review_->conflict || review_->changes.empty()) return;
+    review_busy_ = true;
+    RenderModal();
+    RunAsyncDb([this, request = *review_]() -> std::function<void()> {
+        std::string err;
+        const bool ok = db_.SaveSnapshot(request.entry, request.source, request.profile, request.db, request.desired, err);
+        return [this, request, ok, err]() {
+            review_busy_ = false;
+            if (!ok) { review_error_ = err; review_.reset(); RenderModal(); return; }
+            if (MatchesReview()) {
+                SetBaseline(request.desired);
+                current_is_online_ = true;
+                FlushAutoSave();
             }
-        }
-        if (entry != 0) {
-            db_.DeleteConditionsForSmartEvent(static_cast<int32_t>(entry), 0, err);
-        }
-        for (const auto& c : conds) {
-            if (!db_.InsertCondition(c, prof, err)) {
-                return [this, err]() { ShowToast(err, "error"); };
-            }
-        }
-        return [this, rows, conds]() {
-            current_is_online_ = true;
-            FlushAutoSave();
-            RenderTopbar();
-            ShowToast(T("savedToDb") + " " + std::to_string(rows.size()) + " " + T("scriptsToDb"), "success");
+            active_modal_ = ModalType::None;
+            if (clear_after_review_ && MatchesReview()) ClearWorkspace();
+            else RenderAll();
+            ShowToast(T("savedToDb"), "success");
         };
     });
 }
@@ -2617,6 +2722,8 @@ void EditorController::CopySqlToClipboard() {
 }
 
 void EditorController::ClearWorkspace() {
+    baseline_.reset();
+    row_back_.clear();
     scripts_.clear();
     conditions_.clear();
     current_entry_ = 0;
@@ -2666,7 +2773,7 @@ void EditorController::OpenRecentContextMenu(int x, int y, int64_t entry, uint8_
 }
 
 void EditorController::OpenActionListModal(int action_list_id) {
-    action_list_id_ = action_list_id;
+    action_list_origin_.reset();
     action_list_rows_.clear();
     action_list_err_.clear();
     action_list_loading_ = true;

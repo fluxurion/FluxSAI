@@ -47,7 +47,7 @@ public:
 private:
     enum class SearchMode { Entry, Name, Action, Event };
     enum class ActiveTab { Editor, Templates, Sql };
-    enum class ModalType { None, Db, Options, Import, ActionList, NewScript, ClearConfirm, AiWarning, SaveTemplate };
+    enum class ModalType { None, Db, Options, Import, ActionList, NewScript, ClearConfirm, AiWarning, SaveTemplate, SaveReview };
     enum class PopupType { None, SearchSelect, Flags, RecentMenu };
     enum class SelectKind { Event, Action, Target, Condition, ConditionTarget };
 
@@ -82,9 +82,16 @@ private:
 
     uint16_t NextRowId() const;
     int NextUiEventId() const;
-    bool ValidateScripts(std::string& out_error) const;
+    struct ValidationIssue { int row; bool warning; std::string message; };
+    std::vector<ValidationIssue> ValidateScripts() const;
+    void JumpToRow(uint16_t id);
+    void ConfirmSave();
+    bool MatchesReview() const;
+    std::optional<ScriptSnapshot> ExistingBaseline() const;
+    void SetBaseline(const ScriptSnapshot& snapshot);
+    const char* L(const char* en, const char* hu) const { return settings_.lang == Lang::Hu ? hu : en; }
 
-    void DoSearchEntry(int64_t entry, uint8_t source_type);
+    void DoSearchEntry(int64_t entry, uint8_t source_type, bool keep_search = false);
     void DoSearchName(const std::string& name, uint8_t source_type);
     void DoSearchActionOrEvent(const std::string& field, int value, uint8_t source_type);
     void LoadNameSearchPage(size_t page);
@@ -206,7 +213,24 @@ private:
     std::string import_msg_;
     bool import_ok_ = false;
 
+    struct Review {
+        int64_t entry;
+        uint8_t source;
+        CoreProfile profile;
+        DbConfig config;
+        ScriptSnapshot db, desired;
+        std::vector<ScriptChange> changes;
+        bool conflict = false;
+    };
+    std::optional<Review> review_, baseline_;
+    std::vector<ValidationIssue> review_issues_;
+    bool review_busy_ = false;
+    bool clear_after_review_ = false;
+    std::string review_error_;
+    std::vector<uint16_t> row_back_;
+
     int action_list_id_ = 0;
+    std::optional<uint16_t> action_list_origin_;
     std::vector<SmartScriptRow> action_list_rows_;
     std::string action_list_err_;
     bool action_list_loading_ = false;
